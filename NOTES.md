@@ -28,3 +28,13 @@
   1. *Format Drift:* Pasting 5 emails and asking for order lines as JSON yielded `0/3` raw `json.loads()` parses across 3 runs (markdown code fences, trailing comments, bulleted prose).
   2. *Sliding-Window Amnesia:* Over a 40-turn conversation with `max_window_turns=10`, turn 2's codeword was evicted from the active window, causing the assistant to reply `"no longer in my context window"`.
 - **Takeaway for Ch03:** Enforce provider JSON Schema / Pydantic structured outputs with a bounded validation-repair loop instead of prompt-only JSON formatting.
+
+---
+
+## Challenge 03: Structured Outputs
+- **Build Summary:** Created Pydantic schemas (`desk/schemas.py`: `OrderRequest`, `LineItemRequest`, `ToolResult`, `SubagentReport`), JSON Schema extraction with 2-attempt repair loop and `needs_review/` routing (`desk/extract.py`), 15 ground-truth labels (`data/evals/email_labels_15.json`), and `desk extract` CLI command.
+- **Metrics:** 30/30 emails validated (`needs_review=0`); field-level accuracy across 15 labeled emails: `customer=100%`, `intent=93.33%`, `urgency=100%`, `has_items_or_order=80.0%` (`overall=93.33%`). 13/13 tests passing.
+- **Break It Findings:**
+  1. *Hallucinated SKUs:* Comparing extracted `sku_or_desc` values against `data/catalog.csv` showed **3 hallucinated SKUs** (`MS-VLV-9999`), **0 valid SKUs**, and **17 unmapped plain-English descriptions** because the extractor has no catalog lookup.
+  2. *Unsourced Policy Fabrication:* Chat still fabricates policy details (e.g., 14-day return window) without retrieved policy documents.
+- **Takeaway for Ch04:** Ground policy answers in ingested documents via local vector retrieval (RAG) before adding live catalog/order tools.

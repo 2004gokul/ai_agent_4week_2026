@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import sys
+from pathlib import Path
 import click
 
 from desk.chat import ChatSession
 from desk.config import DeskConfig
+from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
 
 
@@ -83,6 +86,26 @@ def chat(max_window_turns: int, max_window_tokens: int) -> None:
             )
         except LLMError as exc:
             click.echo(f"\nError: {exc}", err=True)
+
+
+@main.command()
+@click.option("--labels", default="data/evals/email_labels_15.json", help="Ground truth labels JSON.")
+def extract(labels: str) -> None:
+    """Batch-extract all emails into OrderRequest JSONL and score accuracy."""
+    cfg = DeskConfig.from_env()
+    client = LLMClient(config=cfg)
+    summary = process_email_batch(client, emails_dir=cfg.emails_dir)
+    labels_path = Path(labels)
+    report: dict = {
+        "total": summary.total,
+        "validated": summary.validated,
+        "needs_review": summary.needs_review,
+        "results_path": str(summary.results_path),
+    }
+    if labels_path.exists():
+        report["accuracy"] = score_extraction_accuracy(summary.results_path, labels_path)
+    report["sku_audit"] = count_hallucinated_skus(summary.results_path, cfg.catalog_path)
+    click.echo(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
