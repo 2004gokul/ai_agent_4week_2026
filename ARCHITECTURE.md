@@ -36,3 +36,4 @@ CREATE TABLE orders (
 
 ## 2. Stage 1 Architecture (Challenges 01–03)
 - **Ch01 (`desk/llm.py`, `desk/cli.py`):** Single-turn raw OpenAI SDK wrapper with 3-attempt exponential backoff (`0.5s`, `1.0s`) and token/latency/cost footer.
+- **Ch02 (`desk/chat.py`, `desk/llm.py`):** Streaming REPL with sliding-window turn/token cap, cumulative cost meter, and JSON session persistence (`sessions/<name>.json`).
