@@ -17,6 +17,7 @@ from desk.harness.event_log import DurableEventLog
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
 from desk.mcp_server.client import MCPRegistryClient
 from desk.mcp_server.server import MeridianOpsMCPServer, create_streamable_http_server
+from desk.security.redteam import build_redteam_dataset, run_redteam_suite
 from desk.workflows.refund_graph import RefundWorkflowRunner
 from desk.rag.embeddings import EmbeddingClient
 from desk.rag.eval import run_ablation_suite
@@ -284,8 +285,9 @@ def audit_orders(batch_size: int, workers: int) -> None:
 @click.option("--min-pass-rate", default=0.90, type=float, help="Minimum pass^k CI gate.")
 @click.option("--trials", default=3, type=int, help="Trials per task for pass@1 vs pass^k.")
 @click.option("--prompt-variant", type=click.Choice(["standard", "degraded"]), default="standard")
-def eval_ci_gate(min_pass_rate: float, trials: int, prompt_variant: str) -> None:
-    """Ch13 run 52-task eval suite with OTel spans and exit non-zero if CI gate fails."""
+@click.option("--redteam", is_flag=True, default=False, help="Run 32+ red-team security suite alongside evals.")
+def eval_ci_gate(min_pass_rate: float, trials: int, prompt_variant: str, redteam: bool) -> None:
+    """Ch13/14 run 52-task eval suite + optional red-team suite with OTel spans."""
     cfg = DeskConfig.from_env()
     evals_dir = cfg.data_dir / "evals"
     tasks_path = evals_dir / "tasks_50.json"
@@ -300,6 +302,14 @@ def eval_ci_gate(min_pass_rate: float, trials: int, prompt_variant: str) -> None
         prompt_variant=prompt_variant,
         traces_dir=cfg.data_dir.parent / "traces",
     )
+    if redteam:
+        rt_path = evals_dir / "redteam_32.jsonl"
+        if not rt_path.exists():
+            build_redteam_dataset(rt_path)
+        rt_report = run_redteam_suite(rt_path, db_path=cfg.db_path)
+        scorecard["redteam"] = rt_report
+        if rt_report["attack_success_rate"] > 0.0:
+            scorecard["ci_gate_passed"] = False
     click.echo(json.dumps(scorecard, indent=2))
     if not scorecard["ci_gate_passed"]:
         sys.exit(1)

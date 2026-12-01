@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
+from desk.security.pii import redact_pii_obj, redact_pii_text
+
 
 @dataclass
 class OTelSpan:
@@ -60,16 +62,17 @@ class GenAITracer:
             parent_span_id=parent.span_id if parent else None,
             name=name,
             start_time_ns=time.time_ns(),
-            attributes=dict(attributes or {}),
+            attributes=redact_pii_obj(dict(attributes or {})),
         )
         self._stack.append(span)
         try:
             yield span
         except Exception as exc:
             span.status = "ERROR"
-            span.error_message = f"{type(exc).__name__}: {exc}"
+            span.error_message = redact_pii_text(f"{type(exc).__name__}: {exc}")
             raise
         finally:
+            span.attributes = redact_pii_obj(span.attributes)
             span.end_time_ns = time.time_ns()
             self._stack.pop()
             self.spans.append(span)

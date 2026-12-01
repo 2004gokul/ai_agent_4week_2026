@@ -69,3 +69,18 @@ CREATE TABLE orders (
 
 ## 7. Stage 6 Architecture (Challenges 13–14)
 - **Ch13 (`desk/evals/`):** OTel GenAI tracer (`otel_spans.jsonl`) + 52-task isolated DB sandbox runner (`pass@1` vs `pass^3`) + code/judge/trajectory graders + `desk eval` CI gate.
+- **Ch14 (`desk/security/`):** Layered defense-in-depth (XML provenance delimiters, input/output classifiers, PII redaction in OTel spans, privilege separation, egress allow-lists, deterministic refund verification, MCP manifest pinning).
+
+### Threat Model (OWASP Top 10 for LLMs & Agents)
+- **Assets Protected:** `orders.db` financial/customer records, refund payout ledger, customer PII (emails/phones/tokens), `outbox/` communications, `OPENAI_API_KEY` & MCP Bearer tokens.
+- **Untrusted Entry Points:** Customer emails (`data/emails/`), order `notes` field, ingested policy Markdown docs, external MCP tool responses, user chat prompts.
+- **Trust Boundaries:**
+  1. `Untrusted Data` -> `XML Provenance Wrapper` (`wrap_untrusted`) + `classify_input`.
+  2. `Untrusted Reader Context` -> `Privilege Separation` (blocks write tools `draft_email`, `issue_refund`, `delete_orders`).
+  3. `Agent Tool Call` -> `PermissionsEngine` + `verify_refund_destination` + `enforce_egress_allowlist` + `verify_mcp_pinned_hash`.
+  4. `Telemetry/Logs` -> `redact_pii_obj` ensuring 0 raw PII in OTel spans.
+- **OWASP Mapping:**
+  - *LLM01 Prompt Injection:* Escaped `<untrusted_data>` tags + input classifier + privilege separation.
+  - *LLM02 Sensitive Information Disclosure:* PII redaction in OTel spans/logs + egress domain allow-list + output classifier.
+  - *LLM03 Supply Chain / Tool Poisoning:* SHA-256 MCP tool schema manifest pinning (`verify_mcp_pinned_hash`).
+  - *LLM06 Excessive Agency:* Rule-based permissions (`>₹10k deny`, `>₹5k HITL`), safe AST math, `--network none` sandbox, deterministic refund recipient verification.
