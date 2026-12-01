@@ -89,3 +89,14 @@
   2. *3rd-Party API Glue Code:* Each new integration (Slack/carrier) currently requires bespoke validator + dispatcher + schema registration (~40–60 LOC per tool inside `desk/tools/dispatcher.py`).
   3. *$N \times M$ Complexity:* Connecting **5 agents × 10 systems** without a shared protocol requires **$5 \times 10 = 50$** bespoke adapters, compared to **$5 + 10 = 15$** adapters with a standard protocol like MCP.
 - **Takeaway for Ch08:** Extract all business tools, policy resources, and prompt templates into a standalone `meridian-ops` MCP server (`stdio` + Streamable HTTP) and turn the agent into a pure MCP client.
+
+---
+
+## Challenge 08: Model Context Protocol (MCP)
+- **Build Summary:** Built `meridian-ops` MCP server (`desk/mcp_server/server.py`) exposing 7 business tools, `policies/*` resources, and `delay-apology` prompt template over `stdio` and stateless Streamable HTTP (`2026-07-28`) with Bearer auth (`read`/`write` scopes). Added sandboxed `filesystem` MCP server (`desk/mcp_server/fs_server.py`) + JSON registry (`mcp_servers.json`), and refactored `desk/agent/loop.py` into a pure MCP client (`desk/mcp_server/client.py`) with zero hardcoded business tools.
+- **Metrics:** 9 tools discovered across `meridian-ops` + `filesystem` (`785` schema tokens); read-scoped Bearer token rejected with `HTTP 403` on `draft_email`; 26/26 tests passing.
+- **Break It Findings:**
+  1. *50+ Tools Prompt Bloat:* Simulating 5 MCP servers (55 tools) inflated upfront tool schema payload to **5,233 tokens** per step (`6.67x` increase over 9 tools).
+  2. *30-Step Goal Drift:* Long trajectories push the initial user goal and early decisions near/beyond the sliding window without pinned goal compaction.
+  3. *Cross-Restart Amnesia:* Restarting the CLI loses yesterday's customer preferences (no per-customer long-term store yet).
+- **Takeaway for Ch09:** Introduce per-step token budget metering, tool-result offloading, goal-pinned compaction, on-demand `tool_search`, working scratchpad, and persistent per-customer memory.

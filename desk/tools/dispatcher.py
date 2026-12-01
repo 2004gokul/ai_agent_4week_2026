@@ -120,6 +120,7 @@ class ToolDispatcher:
     def __init__(self, toolbox: BusinessToolbox | None = None) -> None:
         self.toolbox = toolbox or BusinessToolbox()
         self.logs: list[ToolCallLog] = []
+        self.tool_schemas: list[dict[str, Any]] = list(TOOL_SCHEMAS)
         self._validators: dict[str, type[BaseModel]] = {
             "get_order": GetOrderArgs,
             "search_catalog": SearchCatalogArgs,

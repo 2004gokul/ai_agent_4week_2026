@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
-from desk.llm import LLMClient, count_messages_tokens, count_tokens
-from desk.tools.dispatcher import TOOL_SCHEMAS, ToolDispatcher
+from desk.llm import LLMClient, count_messages_tokens
+
+
+class ToolExecutor(Protocol):
+    @property
+    def tool_schemas(self) -> list[dict[str, Any]]: ...
+    def execute(self, tool_name: str, arguments: str | dict[str, Any]) -> Any: ...
 
 REACT_SYSTEM_PROMPT = (
     "You are Desk, an autonomous customer-operations agent for Meridian Supply Co. "
@@ -146,7 +151,7 @@ class _OfflineReactPlanner:
 def run_agent_loop(
     goal: str,
     client: LLMClient,
-    dispatcher: ToolDispatcher,
+    dispatcher: ToolExecutor,
     *,
     max_steps: int = 10,
     max_tokens: int = 20_000,
@@ -155,7 +160,8 @@ def run_agent_loop(
     max_duplicate_calls: int = 2,
     on_trace: Callable[[AgentStep], None] | None = None,
 ) -> AgentRunResult:
-    """Raw while ReAct loop with step, token, cost, wall-clock, and duplicate-call guards."""
+    """Raw while ReAct loop with zero hardcoded business tools (configured via ToolExecutor / MCP)."""
+    active_schemas = list(getattr(dispatcher, "tool_schemas", []))
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": REACT_SYSTEM_PROMPT},
         {"role": "user", "content": goal},
@@ -210,7 +216,7 @@ def run_agent_loop(
             tool_calls = decision.get("tool_calls") or []
             final_text = decision.get("content")
         else:
-            res = client.complete(messages, tools=TOOL_SCHEMAS, temperature=0.0)
+            res = client.complete(messages, tools=active_schemas, temperature=0.0)
             total_tokens += res.usage.input_tokens + res.usage.output_tokens
             total_cost = round(total_cost + res.usage.estimated_cost_usd, 8)
             raw_msg = res.raw.choices[0].message

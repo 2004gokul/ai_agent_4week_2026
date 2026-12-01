@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "meridian-ops": {
+      "transport": "stdio",
+      "command": ["${PYTHON}", "-m", "desk.mcp_server.server", "stdio"]
+    },
+    "filesystem": {
+      "transport": "stdio",
+      "command": ["${PYTHON}", "-m", "desk.mcp_server.fs_server"]
+    }
+  }
+}

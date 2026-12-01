@@ -12,6 +12,8 @@ from desk.chat import ChatSession
 from desk.config import DeskConfig
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
+from desk.mcp_server.client import MCPRegistryClient
+from desk.mcp_server.server import MeridianOpsMCPServer, create_streamable_http_server
 from desk.rag.embeddings import EmbeddingClient
 from desk.rag.eval import run_ablation_suite
 from desk.rag.hybrid import HybridRetriever, answer_with_advanced_rag
@@ -175,29 +177,47 @@ def tools_ask(query: str) -> None:
 @click.argument("goal")
 @click.option("--max-steps", default=10, type=int, help="Maximum ReAct steps.")
 @click.option("--max-cost-usd", default=0.50, type=float, help="USD budget cap.")
-def run_agent(goal: str, max_steps: int, max_cost_usd: float) -> None:
-    """Ch07 autonomous ReAct agent loop with live step trace."""
+@click.option("--mcp-config", default="mcp_servers.json", help="MCP server registry JSON.")
+def run_agent(goal: str, max_steps: int, max_cost_usd: float, mcp_config: str) -> None:
+    """Autonomous ReAct agent loop backed by configured MCP servers."""
     cfg = DeskConfig.from_env()
     client = LLMClient(config=cfg)
-    dispatcher = ToolDispatcher(BusinessToolbox(config=cfg))
+    mcp_client = MCPRegistryClient(registry_path=Path(mcp_config))
 
     def _print_step(st) -> None:
         click.echo(f"[step {st.step}] {st.action} tool={st.tool_name} ok={st.ok} | {st.summary}")
 
-    res = run_agent_loop(
-        goal,
-        client,
-        dispatcher,
-        max_steps=max_steps,
-        max_cost_usd=max_cost_usd,
-        on_trace=_print_step,
-    )
+    try:
+        res = run_agent_loop(
+            goal,
+            client,
+            mcp_client,
+            max_steps=max_steps,
+            max_cost_usd=max_cost_usd,
+            on_trace=_print_step,
+        )
+    finally:
+        mcp_client.close()
     click.echo("\n=== Final Answer ===")
     click.echo(res.answer)
     click.echo(
         f"\n[stop_reason={res.stop_reason} | steps={res.steps} | tokens={res.total_tokens} "
         f"| cost=${res.total_cost_usd:.6f} | elapsed={res.elapsed_seconds}s]"
     )
+
+
+@main.command("mcp-serve")
+@click.option("--transport", type=click.Choice(["stdio", "http"]), default="stdio")
+@click.option("--port", default=8765, type=int)
+def mcp_serve(transport: str, port: int) -> None:
+    """Run meridian-ops MCP server over stdio or Streamable HTTP (2026-07-28)."""
+    srv = MeridianOpsMCPServer(config=DeskConfig.from_env())
+    if transport == "http":
+        httpd = create_streamable_http_server(srv, port=port)
+        click.echo(f"meridian-ops MCP HTTP listening on http://127.0.0.1:{port}/mcp")
+        httpd.serve_forever()
+    else:
+        srv.serve_stdio()
 
 
 if __name__ == "__main__":
