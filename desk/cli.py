@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 
 from desk.agent.loop import run_agent_loop
+from desk.agents.orchestrator import LeadOrchestrator
 from desk.chat import ChatSession
 from desk.config import DeskConfig
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
@@ -266,6 +267,16 @@ def refund_approve(refund_id: str, action: str, amount: float | None, note: str,
 def refund_timeline(refund_id: str, db: str) -> None:
     runner = RefundWorkflowRunner(Path(db), config=DeskConfig.from_env())
     click.echo(json.dumps(runner.get_timeline(refund_id), indent=2))
+
+
+@main.command("audit")
+@click.option("--batch-size", default=50, type=int)
+@click.option("--workers", default=5, type=int)
+def audit_orders(batch_size: int, workers: int) -> None:
+    """Ch12 parallel multi-agent audit of all 500 orders."""
+    orch = LeadOrchestrator(config=DeskConfig.from_env(), batch_size=batch_size, max_workers=workers)
+    report = orch.run_full_audit()
+    click.echo(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

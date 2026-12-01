@@ -63,3 +63,4 @@ CREATE TABLE orders (
 ## 6. Stage 5 Architecture (Challenges 11–12)
 - **Ch11 (`desk/workflows/refund_graph.py`, `sqlite_saver.py`):** LangGraph Refund StateGraph:
   `intake_validate -> parallel(fraud, policy) -> route(auto | human_interrupt | reject) -> idempotent execute_payout -> evaluator_optimizer_email (max 2 rounds)`
+- **Ch12 (`desk/agents/`):** `LeadOrchestrator` -> parallel `PricingAuditor` / `PolicyAuditor` (fresh contexts + `Blackboard`) -> `VerifierAgent` -> `Summariser` + A2A endpoint (`/.well-known/agent.json`, `/a2a`).

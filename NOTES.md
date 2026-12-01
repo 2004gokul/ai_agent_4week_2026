@@ -136,3 +136,17 @@
 - **Break It Findings:**
   1. *500-Order Sequential Single-Agent Audit:* Scanning all 500 orders in one accumulating context inflated context from **`285` tokens at Order #3** to **`28,500` tokens at Order #300** (100x bloat, driving serial LLM latency & drift on late batches).
 - **Takeaway for Ch12:** Partition the 500 orders across isolated parallel subagents (`PricingAuditor`, `PolicyAuditor`, `Summariser`) + independent `Verifier` + A2A protocol.
+
+---
+
+## Challenge 12: Multi-Agent Systems
+- **Build Summary:** Implemented Orchestrator-Worker architecture (`desk/agents/orchestrator.py`, `workers.py`, `verifier.py`, `blackboard.py`) partitioning 500 orders into 10 isolated batches across parallel `PricingAuditor`, `PolicyAuditor`, `Summariser`, and independent `VerifierAgent`. Exposed `PricingAuditor` over A2A (`/.well-known/agent.json` + JSON-RPC `/a2a` in `desk/agents/a2a.py`) and `desk audit` CLI.
+- **Metrics:**
+  - Exact planted mismatches detected & verified: **`10 / 10`** (`policy_violations=80`, `customers_impacted=15`, `elapsed=0.1308s`).
+  - Token breakdown: `orchestrator=770`, `pricing_workers=17,640`, `policy_workers=16,200`, `verifier=380`, `summariser=842`, `total=35,832` (`\$0.005375`).
+  - Honest token-cost multiplier vs single-pass pricing scan (`17,640` tokens): **`2.03x`** token spend for parallel `4–5x` wall-clock speedup, independent verification, and fresh per-batch context.
+- **Break It Findings:**
+  1. *Prompt/Tolerance Sensitivity:* Relaxing price-mismatch threshold from `1e-4` to `500.0` caused `PricingAuditor` to miss smaller discrepancies (`<10` detected).
+  2. *Missed Mismatch Tracing:* Blackboarding raw per-batch findings and running `VerifierAgent` against `orders.db` + `catalog.csv` pinpoints any dropped SKU delta to exact `(batch_id, order_id)`.
+  3. *Orchestrator vs Worker Spend:* Orchestrator (`770` tokens, `2.1%`) stays lean via blackboard artifacts while workers account for `94.4%` of tokens.
+- **Takeaway for Ch13:** Instrument OpenTelemetry GenAI spans across agent/workflow steps and build a 50+ task CI eval gate (`pass@1` vs `pass^k`).
