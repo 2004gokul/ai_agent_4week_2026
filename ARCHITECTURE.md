@@ -56,3 +56,4 @@ CREATE TABLE orders (
 
 ## 5. Stage 4 Architecture (Challenges 09–10)
 - **Ch09 (`desk/memory/`):** `BudgetMeter` (prefix cache accounting), `sanitize_tool_output` disk offload, `compact_messages` goal-pinned compaction, `OnDemandToolCatalog` (`tool_search`), `Scratchpad`, and `CustomerMemoryStore`.
+- **Ch10 (`AGENTS.md`, `skills/`, `desk/harness/`):** `PermissionsEngine` + `HookManager` + isolated Python sandbox (`--network none`) + `SkillsLoader` + `DurableEventLog` (`sessions/<id>.jsonl`).

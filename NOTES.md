@@ -117,3 +117,13 @@
   3. *`kill -9` at Step 25:* All in-memory loop progress is lost because there is no append-only session event log or `desk resume`.
   4. *System Prompt Bloat:* Injecting static instructions, rules, and full skill procedures upfront inflates baseline prompt size—needs progressive disclosure (`AGENTS.md` + `SKILL.md`).
 - **Takeaway for Ch10:** Build the execution harness: rule-based permissions engine, lifecycle hooks, Docker/isolated sandbox, `AGENTS.md` + modular `skills/`, and JSONL durable resume.
+
+---
+
+## Challenge 10: Build the Harness
+- **Build Summary:** Implemented rule-based `PermissionsEngine` (`desk/harness/permissions.py`: `allow`/`ask`/`deny` + `read-only`/`ask-on-write`/`auto`), `HookManager` (`desk/harness/hooks.py`: `pre_tool`, `post_tool` audit logger, `on_stop` verifier), isolated code sandbox (`desk/harness/sandbox.py`: Docker `--network none` or scrubbed `-I` subprocess), progressive-disclosure `SkillsLoader` + `AGENTS.md` + `skills/` (`delay-apology`, `monthly-order-report`), and durable JSONL event log (`desk/harness/event_log.py` + `desk resume <id>`).
+- **Done When:** `"Clean up test orders"` and refunds >₹10,000 blocked; sandboxed Python denied `$HOME` reads and outbound sockets; crash after step 3 resumed cleanly at step 4; deleting `skills/delay-apology` removed the skill cleanly; 33/33 tests passing.
+- **Break It Findings:**
+  1. *Async Manager Approval:* Refunds >₹5,000 requiring next-day manager sign-off cannot block a terminal `input()` prompt—returns `needs_approval` and stalls without durable state suspension.
+  2. *Step-Order Non-Determinism:* Running an unconstrained loop 10 times exposed probabilistic step ordering (emailing customer before manager approval).
+- **Takeaway for Ch11:** Move critical multi-step flows like Refunds into an explicit LangGraph state graph with SQLite checkpointing, async HITL pause/resume, idempotency keys, and deterministic step ordering.

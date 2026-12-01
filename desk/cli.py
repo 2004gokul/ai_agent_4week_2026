@@ -11,6 +11,7 @@ from desk.agent.loop import run_agent_loop
 from desk.chat import ChatSession
 from desk.config import DeskConfig
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
+from desk.harness.event_log import DurableEventLog
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
 from desk.mcp_server.client import MCPRegistryClient
 from desk.mcp_server.server import MeridianOpsMCPServer, create_streamable_http_server
@@ -218,6 +219,16 @@ def mcp_serve(transport: str, port: int) -> None:
         httpd.serve_forever()
     else:
         srv.serve_stdio()
+
+
+@main.command("resume")
+@click.argument("session_id")
+def resume_session_cmd(session_id: str) -> None:
+    """Inspect and resume a durable session from sessions/<id>.jsonl."""
+    cfg = DeskConfig.from_env()
+    log = DurableEventLog(session_id, cfg.sessions_dir)
+    state = log.reconstruct_state()
+    click.echo(json.dumps(state, indent=2))
 
 
 if __name__ == "__main__":
