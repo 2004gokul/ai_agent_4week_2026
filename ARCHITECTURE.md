@@ -31,3 +31,8 @@ CREATE TABLE orders (
 
 ### `data/emails/`
 - 30 customer emails covering `order`, `status`, `complaint`, `return`, and multi-intent requests using plain-English product descriptions.
+
+---
+
+## 2. Stage 1 Architecture (Challenges 01–03)
+- **Ch01 (`desk/llm.py`, `desk/cli.py`):** Single-turn raw OpenAI SDK wrapper with 3-attempt exponential backoff (`0.5s`, `1.0s`) and token/latency/cost footer.
