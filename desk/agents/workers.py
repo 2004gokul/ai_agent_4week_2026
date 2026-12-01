@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import csv
 import datetime as dt
 import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from desk.config import DeskConfig
-from desk.llm import count_tokens
+from desk.db import load_catalog_prices
+from desk.llm import count_tokens, estimate_cost
 from desk.schemas import SubagentReport
+
+
+def _worker_cost(tokens: int) -> float:
+    return estimate_cost(tokens, 0, "gpt-4o-mini")
 
 
 class PricingAuditor:
@@ -30,8 +33,7 @@ class PricingAuditor:
         self.token_budget = token_budget
         self.price_tolerance = price_tolerance
         self.simulated_io_ms = simulated_io_ms
-        with catalog_path.open(encoding="utf-8") as f:
-            self.catalog_prices = {r["sku"]: float(r["unit_price"]) for r in csv.DictReader(f)}
+        self.catalog_prices = load_catalog_prices(catalog_path)
 
     def run(self, batch_id: str, orders: list[dict[str, Any]]) -> SubagentReport:
         if self.simulated_io_ms > 0:
@@ -48,7 +50,7 @@ class PricingAuditor:
                     status="partial",
                     findings=findings,
                     tokens_used=tokens_used,
-                    cost_usd=round((tokens_used / 1_000_000.0) * 0.15, 8),
+                    cost_usd=_worker_cost(tokens_used),
                     notes="Token budget cap hit mid-batch.",
                 )
             for li in order.get("line_items", []):
@@ -74,7 +76,7 @@ class PricingAuditor:
             status="ok",
             findings=findings,
             tokens_used=tokens_used,
-            cost_usd=round((tokens_used / 1_000_000.0) * 0.15, 8),
+            cost_usd=_worker_cost(tokens_used),
             notes=f"Scanned {len(orders)} orders; detected {len(findings)} price mismatch(es).",
         )
 
@@ -103,7 +105,7 @@ class PolicyAuditor:
                     status="partial",
                     findings=findings,
                     tokens_used=tokens_used,
-                    cost_usd=round((tokens_used / 1_000_000.0) * 0.15, 8),
+                    cost_usd=_worker_cost(tokens_used),
                     notes="Token budget exceeded.",
                 )
             if order.get("status") == "delayed":
@@ -124,7 +126,7 @@ class PolicyAuditor:
             status="ok",
             findings=findings,
             tokens_used=tokens_used,
-            cost_usd=round((tokens_used / 1_000_000.0) * 0.15, 8),
+            cost_usd=_worker_cost(tokens_used),
             notes=f"Audited {len(orders)} orders; {len(findings)} SLA violations.",
         )
 
@@ -153,6 +155,6 @@ class Summariser:
             status="ok",
             findings=summary_list,
             tokens_used=tokens_used,
-            cost_usd=round((tokens_used / 1_000_000.0) * 0.15, 8),
+            cost_usd=_worker_cost(tokens_used),
             notes=f"Summarised findings across {len(summary_list)} customers.",
         )

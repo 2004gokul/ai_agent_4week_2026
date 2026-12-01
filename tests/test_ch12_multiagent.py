@@ -34,10 +34,10 @@ class TestCh12MultiAgent(unittest.TestCase):
 
     def test_parallel_beats_sequential_wall_clock(self) -> None:
         cfg = self._mock_cfg()
-        # Simulate 25ms network/LLM round-trip per batch (10 batches sequential = 250ms vs 5 workers = ~50-65ms)
+        # Simulate 60ms network/LLM round-trip per batch (10 batches sequential = 600ms vs 5 workers)
         t_seq0 = time.perf_counter()
         for _ in range(10):
-            time.sleep(0.025)
+            time.sleep(0.06)
         seq_elapsed = time.perf_counter() - t_seq0
 
         with tempfile.TemporaryDirectory() as td:
@@ -46,7 +46,7 @@ class TestCh12MultiAgent(unittest.TestCase):
                 blackboard_dir=Path(td),
                 batch_size=50,
                 max_workers=5,
-                simulated_worker_io_ms=25.0,
+                simulated_worker_io_ms=60.0,
             )
             rep = orch.run_full_audit()
             self.assertLess(rep["elapsed_seconds"], seq_elapsed)

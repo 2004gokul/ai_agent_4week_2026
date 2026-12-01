@@ -192,10 +192,11 @@ def run_eval_suite(
     min_pass_rate: float = 0.90,
     prompt_variant: str = "standard",
     traces_dir: Path | None = None,
+    config: DeskConfig | None = None,
 ) -> dict[str, Any]:
     """Run all tasks across `trials` isolated DB sandboxes with OTel GenAI spans."""
     tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
-    base_cfg = DeskConfig.from_env()
+    base_cfg = config or DeskConfig.from_env()
     client = LLMClient(config=base_cfg)
     tracer = GenAITracer(traces_dir=traces_dir)
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from desk.config import DeskConfig
-from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, count_messages_tokens, count_tokens
+from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, count_messages_tokens
 
 
 @dataclass

@@ -17,16 +17,17 @@ class DeskConfig:
     base_url: str | None
     model: str
     embed_model: str
-    price_input_per_1m: float
-    price_output_per_1m: float
-    data_dir: Path
-    db_path: Path
-    catalog_path: Path
-    policies_dir: Path
-    emails_dir: Path
-    sessions_dir: Path
-    outbox_dir: Path
-    mock_llm: bool
+    api_mode: str = "auto"
+    price_input_per_1m: float = 0.15
+    price_output_per_1m: float = 0.60
+    data_dir: Path = ROOT_DIR / "data"
+    db_path: Path = ROOT_DIR / "data" / "orders.db"
+    catalog_path: Path = ROOT_DIR / "data" / "catalog.csv"
+    policies_dir: Path = ROOT_DIR / "data" / "policies"
+    emails_dir: Path = ROOT_DIR / "data" / "emails"
+    sessions_dir: Path = ROOT_DIR / "sessions"
+    outbox_dir: Path = ROOT_DIR / "outbox"
+    mock_llm: bool = False
 
     @classmethod
     def from_env(cls) -> "DeskConfig":
@@ -36,6 +37,7 @@ class DeskConfig:
             base_url=os.getenv("OPENAI_BASE_URL") or None,
             model=os.getenv("DESK_MODEL", os.getenv("OPENAI_MODEL", "gpt-4o-mini")),
             embed_model=os.getenv("DESK_EMBED_MODEL", "text-embedding-3-small"),
+            api_mode=os.getenv("DESK_API_MODE", "auto").strip().lower(),
             price_input_per_1m=float(os.getenv("DESK_PRICE_INPUT_PER_1M", "0.15")),
             price_output_per_1m=float(os.getenv("DESK_PRICE_OUTPUT_PER_1M", "0.60")),
             data_dir=data_dir,

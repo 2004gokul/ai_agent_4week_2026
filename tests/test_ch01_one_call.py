@@ -5,7 +5,7 @@ from click.testing import CliRunner
 
 from desk.cli import main
 from desk.config import DeskConfig
-from desk.llm import LLMClient, LLMError
+from desk.llm import LLMClient, LLMError, _normalize_base_url
 
 
 class _Fake429Error(Exception):
@@ -74,6 +74,47 @@ class TestCh01OneCall(unittest.TestCase):
         r2 = runner.invoke(main, ["ask", "What is my name?"], env=env)
         self.assertEqual(r2.exit_code, 0)
         self.assertIn("don't know", r2.output.lower())
+
+    def test_responses_api_mode_and_url_normalization(self) -> None:
+        self.assertEqual(
+            _normalize_base_url("https://gokulsri-hackathon26.services.ai.azure.com/openai/v1/responses"),
+            "https://gokulsri-hackathon26.services.ai.azure.com/openai/v1",
+        )
+
+        class _FakeResponses:
+            def create(self, **kwargs):
+                if kwargs.get("stream"):
+                    return iter([
+                        SimpleNamespace(type="response.output_text.delta", delta="Paris"),
+                        SimpleNamespace(
+                            type="response.completed",
+                            response=SimpleNamespace(usage=SimpleNamespace(input_tokens=15, output_tokens=3)),
+                        ),
+                    ])
+                return SimpleNamespace(
+                    output_text="The capital of France is Paris.",
+                    output=[],
+                    usage=SimpleNamespace(input_tokens=18, output_tokens=7),
+                )
+
+        fake_sdk = SimpleNamespace(responses=_FakeResponses())
+        cfg = DeskConfig(
+            api_key="test",
+            base_url="https://gokulsri-hackathon26.services.ai.azure.com/openai/v1",
+            model="gpt-6.2-sol",
+            embed_model="text-embedding-3-small",
+            api_mode="responses",
+        )
+        cli = LLMClient(config=cfg, client=fake_sdk)
+        res = cli.complete([{"role": "system", "content": "Be brief"}, {"role": "user", "content": "Capital of France?"}])
+        self.assertEqual(res.text, "The capital of France is Paris.")
+        self.assertEqual(res.usage.input_tokens, 18)
+        self.assertEqual(res.usage.output_tokens, 7)
+
+        tokens = []
+        sres = cli.stream_complete([{"role": "user", "content": "Capital?"}], on_token=tokens.append)
+        self.assertEqual(tokens, ["Paris"])
+        self.assertEqual(sres.usage.input_tokens, 15)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,7 +11,6 @@ from desk.llm import LLMClient
 from desk.rag.embeddings import EmbeddingClient
 from desk.rag.hybrid import HybridRetriever, answer_with_advanced_rag
 from desk.rag.naive import NaiveVectorStore
-from desk.rag.reranker import rerank_candidates
 
 
 def _recall_and_mrr(
@@ -80,7 +78,7 @@ def run_ablation_suite(
     client: LLMClient | None = None,
 ) -> dict[str, Any]:
     golden = json.loads(golden_path.read_text(encoding="utf-8"))
-    cfg = DeskConfig.from_env()
+    cfg = client.config if client is not None else DeskConfig.from_env()
     cli = client or LLMClient(config=cfg)
     embedder = EmbeddingClient(config=cfg)
 

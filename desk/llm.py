@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable
+from types import SimpleNamespace
+from typing import Any, Callable
 
 import tiktoken
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
@@ -57,22 +59,34 @@ class CompletionResult:
 
 
 _TIKTOKEN_OFFLINE = False
+_TIKTOKEN_LOCK = threading.Lock()
+_TIKTOKEN_CACHE: dict[str, Any] = {}
 
 
 def count_tokens(text: str, model: str = "gpt-4o-mini") -> int:
     global _TIKTOKEN_OFFLINE  # noqa: PLW0603
     if not text:
         return 0
+    enc = _TIKTOKEN_CACHE.get(model)
+    if enc is not None:
+        return len(enc.encode(text))
     if not _TIKTOKEN_OFFLINE:
-        try:
-            enc = tiktoken.encoding_for_model(model)
-            return len(enc.encode(text))
-        except Exception:  # noqa: BLE001
-            try:
-                enc = tiktoken.get_encoding("cl100k_base")
+        with _TIKTOKEN_LOCK:
+            enc = _TIKTOKEN_CACHE.get(model)
+            if enc is not None:
                 return len(enc.encode(text))
-            except Exception:  # noqa: BLE001
-                _TIKTOKEN_OFFLINE = True
+            if not _TIKTOKEN_OFFLINE:
+                try:
+                    enc = tiktoken.encoding_for_model(model)
+                    _TIKTOKEN_CACHE[model] = enc
+                    return len(enc.encode(text))
+                except Exception:  # noqa: BLE001
+                    try:
+                        enc = tiktoken.get_encoding("cl100k_base")
+                        _TIKTOKEN_CACHE[model] = enc
+                        return len(enc.encode(text))
+                    except Exception:  # noqa: BLE001
+                        _TIKTOKEN_OFFLINE = True
     return max(1, (len(text) + 3) // 4)
 
 
@@ -157,6 +171,141 @@ class _OfflineSimulator:
         return f"Meridian Desk received your query: {last_user}"
 
 
+def _normalize_base_url(base_url: str | None) -> str | None:
+    if not base_url:
+        return None
+    cleaned = base_url.strip().rstrip("/")
+    if cleaned.endswith("/responses"):
+        cleaned = cleaned[: -len("/responses")]
+    elif cleaned.endswith("/chat/completions"):
+        cleaned = cleaned[: -len("/chat/completions")]
+    return cleaned
+
+
+def create_raw_openai_client(config: DeskConfig, *, required: bool = True) -> OpenAI | None:
+    """Build a raw OpenAI SDK client when live mode is active, else return None."""
+    if config.mock_llm:
+        return None
+    if not config.api_key:
+        if required:
+            raise LLMError(
+                "OPENAI_API_KEY is not set. Configure .env or set DESK_MOCK_LLM=1 for offline mode."
+            )
+        return None
+    kwargs: dict[str, Any] = {"api_key": config.api_key}
+    norm_url = _normalize_base_url(config.base_url)
+    if norm_url:
+        kwargs["base_url"] = norm_url
+    return OpenAI(**kwargs)
+
+
+def _use_responses_api(config: DeskConfig, client: Any, model: str) -> bool:
+    if not hasattr(client, "responses"):
+        return False
+    mode = getattr(config, "api_mode", "auto")
+    if mode == "responses":
+        return True
+    if mode == "chat":
+        return False
+    url = (config.base_url or "").lower()
+    m = model.lower()
+    return url.endswith("/responses") or m.startswith(("gpt-6", "gpt-5", "o3", "o4"))
+
+
+def _to_responses_payload(
+    messages: list[dict[str, Any]],
+    *,
+    tools: list[dict[str, Any]] | None = None,
+    response_format: dict[str, Any] | None = None,
+) -> tuple[str | None, list[dict[str, Any]], dict[str, Any]]:
+    instructions: list[str] = []
+    input_items: list[dict[str, Any]] = []
+    for msg in messages:
+        role = msg.get("role")
+        content = msg.get("content") or ""
+        if role == "system":
+            instructions.append(str(content))
+        elif role == "assistant" and msg.get("tool_calls"):
+            if content:
+                input_items.append({"role": "assistant", "content": str(content)})
+            for tc in msg["tool_calls"]:
+                fn = tc["function"]
+                input_items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": tc["id"],
+                        "name": fn["name"],
+                        "arguments": fn["arguments"],
+                    }
+                )
+        elif role == "tool":
+            input_items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": msg["tool_call_id"],
+                    "output": str(content),
+                }
+            )
+        else:
+            input_items.append({"role": str(role or "user"), "content": str(content)})
+
+    extra: dict[str, Any] = {}
+    if tools:
+        extra["tools"] = [
+            {
+                "type": "function",
+                "name": t["function"]["name"],
+                "description": t["function"].get("description", ""),
+                "parameters": t["function"].get("parameters", {"type": "object", "properties": {}}),
+            }
+            for t in tools
+        ]
+    if response_format is not None:
+        if response_format.get("type") == "json_schema" and "json_schema" in response_format:
+            js = response_format["json_schema"]
+            extra["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": js.get("name", "output"),
+                    "schema": js.get("schema", {}),
+                    "strict": js.get("strict", True),
+                }
+            }
+        elif response_format.get("type") == "json_object":
+            extra["text"] = {"format": {"type": "json_object"}}
+    return ("\n\n".join(instructions) if instructions else None), input_items, extra
+
+
+def _parse_responses_result(resp: Any) -> tuple[str, list[Any], Any]:
+    text = getattr(resp, "output_text", None) or ""
+    tool_calls: list[Any] = []
+    text_parts: list[str] = []
+    for item in getattr(resp, "output", None) or []:
+        itype = getattr(item, "type", None)
+        if itype == "function_call":
+            tool_calls.append(
+                SimpleNamespace(
+                    id=getattr(item, "call_id", None) or getattr(item, "id", "call_0"),
+                    function=SimpleNamespace(
+                        name=item.name,
+                        arguments=item.arguments,
+                    ),
+                )
+            )
+        elif itype == "message" and not text:
+            for block in getattr(item, "content", None) or []:
+                btext = getattr(block, "text", None)
+                if btext:
+                    text_parts.append(btext)
+    if not text and text_parts:
+        text = "".join(text_parts)
+    raw_shim = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=text, tool_calls=tool_calls or None))],
+        response=resp,
+    )
+    return text, tool_calls, raw_shim
+
+
 class LLMClient:
     """Thin wrapper over the raw OpenAI SDK with exponential backoff retries."""
 
@@ -173,20 +322,7 @@ class LLMClient:
         self.max_attempts = max_attempts
         self.base_delay = base_delay
         self._simulator = _OfflineSimulator()
-
-        if client is not None:
-            self._client = client
-        elif self.config.mock_llm:
-            self._client = None
-        else:
-            if not self.config.api_key:
-                raise LLMError(
-                    "OPENAI_API_KEY is not set. Configure .env or set DESK_MOCK_LLM=1 for offline mode."
-                )
-            kwargs: dict[str, Any] = {"api_key": self.config.api_key}
-            if self.config.base_url:
-                kwargs["base_url"] = self.config.base_url
-            self._client = OpenAI(**kwargs)
+        self._client = client if client is not None else create_raw_openai_client(self.config, required=True)
 
     def complete(
         self,
@@ -219,26 +355,49 @@ class LLMClient:
             )
 
         last_exc: Exception | None = None
+        use_responses = _use_responses_api(self.config, self._client, target_model)
         for attempt in range(1, self.max_attempts + 1):
             try:
-                kwargs: dict[str, Any] = {
-                    "model": target_model,
-                    "messages": messages,
-                    "temperature": temperature,
-                    "timeout": timeout,
-                }
-                if response_format is not None:
-                    kwargs["response_format"] = response_format
-                if tools:
-                    kwargs["tools"] = tools
+                if use_responses:
+                    instr, inp, extra = _to_responses_payload(
+                        messages, tools=tools, response_format=response_format
+                    )
+                    r_kwargs: dict[str, Any] = {
+                        "model": target_model,
+                        "input": inp,
+                        "timeout": timeout,
+                        **extra,
+                    }
+                    if instr:
+                        r_kwargs["instructions"] = instr
+                    resp = self._client.responses.create(**r_kwargs)
+                    latency_ms = (time.perf_counter() - start) * 1000.0
+                    text, _tcs, raw_shim = _parse_responses_result(resp)
+                    usage = getattr(resp, "usage", None)
+                    in_tok = getattr(usage, "input_tokens", None) or count_messages_tokens(messages, target_model)
+                    out_tok = getattr(usage, "output_tokens", None) or count_tokens(text, target_model)
+                    raw_obj = raw_shim
+                else:
+                    kwargs: dict[str, Any] = {
+                        "model": target_model,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "timeout": timeout,
+                    }
+                    if response_format is not None:
+                        kwargs["response_format"] = response_format
+                    if tools:
+                        kwargs["tools"] = tools
 
-                resp = self._client.chat.completions.create(**kwargs)
-                latency_ms = (time.perf_counter() - start) * 1000.0
-                msg = resp.choices[0].message
-                text = msg.content or ""
-                usage = getattr(resp, "usage", None)
-                in_tok = getattr(usage, "prompt_tokens", None) or count_messages_tokens(messages, target_model)
-                out_tok = getattr(usage, "completion_tokens", None) or count_tokens(text, target_model)
+                    resp = self._client.chat.completions.create(**kwargs)
+                    latency_ms = (time.perf_counter() - start) * 1000.0
+                    msg = resp.choices[0].message
+                    text = msg.content or ""
+                    usage = getattr(resp, "usage", None)
+                    in_tok = getattr(usage, "prompt_tokens", None) or count_messages_tokens(messages, target_model)
+                    out_tok = getattr(usage, "completion_tokens", None) or count_tokens(text, target_model)
+                    raw_obj = resp
+
                 cost = estimate_cost(
                     in_tok,
                     out_tok,
@@ -249,7 +408,7 @@ class LLMClient:
                 return CompletionResult(
                     text=text,
                     usage=UsageStats(in_tok, out_tok, latency_ms, cost, target_model, attempts=attempt),
-                    raw=resp,
+                    raw=raw_obj,
                 )
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
@@ -298,32 +457,59 @@ class LLMClient:
             )
 
         last_exc: Exception | None = None
+        use_responses = _use_responses_api(self.config, self._client, target_model)
         for attempt in range(1, self.max_attempts + 1):
             try:
-                stream = self._client.chat.completions.create(
-                    model=target_model,
-                    messages=messages,
-                    temperature=temperature,
-                    stream=True,
-                    stream_options={"include_usage": True},
-                    timeout=timeout,
-                )
                 parts: list[str] = []
                 in_tok = 0
                 out_tok = 0
-                for event in stream:
-                    usage = getattr(event, "usage", None)
-                    if usage is not None:
-                        in_tok = getattr(usage, "prompt_tokens", 0) or in_tok
-                        out_tok = getattr(usage, "completion_tokens", 0) or out_tok
-                    choices = getattr(event, "choices", None) or []
-                    if choices:
-                        delta = getattr(choices[0], "delta", None)
-                        content = getattr(delta, "content", None) if delta is not None else None
-                        if content:
-                            parts.append(content)
-                            if on_token is not None:
-                                on_token(content)
+                if use_responses:
+                    instr, inp, _ = _to_responses_payload(messages)
+                    r_kwargs: dict[str, Any] = {
+                        "model": target_model,
+                        "input": inp,
+                        "stream": True,
+                        "timeout": timeout,
+                    }
+                    if instr:
+                        r_kwargs["instructions"] = instr
+                    stream = self._client.responses.create(**r_kwargs)
+                    for event in stream:
+                        etype = getattr(event, "type", "")
+                        if etype == "response.output_text.delta":
+                            delta_txt = getattr(event, "delta", "")
+                            if delta_txt:
+                                parts.append(delta_txt)
+                                if on_token is not None:
+                                    on_token(delta_txt)
+                        elif etype == "response.completed":
+                            r_obj = getattr(event, "response", None)
+                            u = getattr(r_obj, "usage", None) if r_obj is not None else None
+                            if u is not None:
+                                in_tok = getattr(u, "input_tokens", 0) or in_tok
+                                out_tok = getattr(u, "output_tokens", 0) or out_tok
+                else:
+                    stream = self._client.chat.completions.create(
+                        model=target_model,
+                        messages=messages,
+                        temperature=temperature,
+                        stream=True,
+                        stream_options={"include_usage": True},
+                        timeout=timeout,
+                    )
+                    for event in stream:
+                        usage = getattr(event, "usage", None)
+                        if usage is not None:
+                            in_tok = getattr(usage, "prompt_tokens", 0) or in_tok
+                            out_tok = getattr(usage, "completion_tokens", 0) or out_tok
+                        choices = getattr(event, "choices", None) or []
+                        if choices:
+                            delta = getattr(choices[0], "delta", None)
+                            content = getattr(delta, "content", None) if delta is not None else None
+                            if content:
+                                parts.append(content)
+                                if on_token is not None:
+                                    on_token(content)
                 full_text = "".join(parts)
                 latency_ms = (time.perf_counter() - start) * 1000.0
                 in_tok = in_tok or count_messages_tokens(messages, target_model)

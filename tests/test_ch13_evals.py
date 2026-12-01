@@ -6,18 +6,24 @@ from pathlib import Path
 from click.testing import CliRunner
 
 from desk.cli import main
+from desk.config import DeskConfig
 from desk.evals.runner import build_default_eval_datasets, run_eval_suite
 
 
 class TestCh13Evals(unittest.TestCase):
+    def _mock_cfg(self) -> DeskConfig:
+        base = DeskConfig.from_env()
+        return DeskConfig(**{**base.__dict__, "mock_llm": True})
+
     def test_52_task_eval_ci_gate_otel_and_judge_calibration(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             evals_dir = Path(td) / "evals"
             traces_dir = Path(td) / "traces"
             tasks_p, cal_p = build_default_eval_datasets(evals_dir)
+            cfg = self._mock_cfg()
 
             # Standard prompt passes >= 0.90 across 3 trials
-            res = run_eval_suite(tasks_p, cal_p, trials=3, min_pass_rate=0.90, traces_dir=traces_dir)
+            res = run_eval_suite(tasks_p, cal_p, trials=3, min_pass_rate=0.90, traces_dir=traces_dir, config=cfg)
             self.assertGreaterEqual(res["tasks_count"], 50)
             self.assertTrue(res["ci_gate_passed"])
             self.assertGreaterEqual(res["pass_pow_3"], 0.90)
@@ -27,7 +33,7 @@ class TestCh13Evals(unittest.TestCase):
 
             # Degraded prompt fails CI gate & pinpoints failed traces to exact OTel span IDs
             bad = run_eval_suite(
-                tasks_p, cal_p, trials=1, min_pass_rate=0.90, prompt_variant="degraded", traces_dir=traces_dir
+                tasks_p, cal_p, trials=1, min_pass_rate=0.90, prompt_variant="degraded", traces_dir=traces_dir, config=cfg
             )
             self.assertFalse(bad["ci_gate_passed"])
             self.assertGreater(bad["failed_count"], 0)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
@@ -15,6 +14,8 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
+from desk.db import open_sqlite
+
 
 class SQLiteCheckpointSaver(BaseCheckpointSaver):
     """Persists LangGraph checkpoints & pending writes in SQLite across worker restarts."""
@@ -25,12 +26,8 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.db_path, check_same_thread=False)
-
     def _init_db(self) -> None:
-        conn = self._connect()
-        try:
+        with open_sqlite(self.db_path, check_same_thread=False) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS lg_checkpoints (
@@ -62,16 +59,13 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
                 """
             )
             conn.commit()
-        finally:
-            conn.close()
 
     def get_tuple(self, config: dict[str, Any]) -> CheckpointTuple | None:
         thread_id = config["configurable"]["thread_id"]
         ns = config["configurable"].get("checkpoint_ns", "")
         cid = config["configurable"].get("checkpoint_id")
 
-        conn = self._connect()
-        try:
+        with open_sqlite(self.db_path, check_same_thread=False) as conn:
             if cid:
                 row = conn.execute(
                     "SELECT checkpoint_id, parent_checkpoint_id, type, checkpoint, meta_type, metadata FROM lg_checkpoints "
@@ -92,8 +86,6 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
                 "WHERE thread_id=? AND checkpoint_ns=? AND checkpoint_id=? ORDER BY idx ASC",
                 (thread_id, ns, chk_id),
             ).fetchall()
-        finally:
-            conn.close()
 
         checkpoint = self.serde.loads_typed((typ, chk_bytes))
         metadata = self.serde.loads_typed((meta_type, meta_bytes))
@@ -141,8 +133,7 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
         typ, chk_bytes = self.serde.dumps_typed(checkpoint)
         meta_type, meta_bytes = self.serde.dumps_typed(metadata)
 
-        conn = self._connect()
-        try:
+        with open_sqlite(self.db_path, check_same_thread=False) as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO lg_checkpoints
@@ -152,8 +143,6 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
                 (thread_id, ns, chk_id, parent_id, typ, chk_bytes, meta_type, meta_bytes),
             )
             conn.commit()
-        finally:
-            conn.close()
         return {"configurable": {"thread_id": thread_id, "checkpoint_ns": ns, "checkpoint_id": chk_id}}
 
     def put_writes(
@@ -166,8 +155,7 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
         thread_id = config["configurable"]["thread_id"]
         ns = config["configurable"].get("checkpoint_ns", "")
         chk_id = config["configurable"]["checkpoint_id"]
-        conn = self._connect()
-        try:
+        with open_sqlite(self.db_path, check_same_thread=False) as conn:
             for idx, (channel, val) in enumerate(writes):
                 wtype, wbytes = self.serde.dumps_typed(val)
                 conn.execute(
@@ -179,5 +167,3 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
                     (thread_id, ns, chk_id, task_id, idx, channel, wtype, wbytes),
                 )
             conn.commit()
-        finally:
-            conn.close()

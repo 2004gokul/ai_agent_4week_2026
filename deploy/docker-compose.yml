@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: meridian_desk
+      POSTGRES_USER: desk
+      POSTGRES_PASSWORD: desk_dev_password
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  meridian-mcp:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["python", "-m", "desk.cli", "mcp-serve", "--transport", "http", "--port", "8765"]
+    deploy:
+      replicas: 2
+
+  desk-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      MCP_SERVER_URL: http://meridian-mcp:8765/mcp
+      DATABASE_URL: postgresql://desk:desk_dev_password@postgres:5432/meridian_desk
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - redis
+      - meridian-mcp
+
+  desk-worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["python", "-c", "from pathlib import Path; from desk.api.workers import DurableJobQueue; import time; q = DurableJobQueue(Path('tmp/prod_state/jobs.sqlite')); [q.process_next_pending() or time.sleep(1) for _ in iter(int, 1)]"]
+    deploy:
+      replicas: 2
+    depends_on:
+      - postgres
+      - redis

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import math
 import re
 from typing import Any
 
 import numpy as np
-from openai import OpenAI
 
 from desk.config import DeskConfig
+from desk.llm import create_raw_openai_client
 
 OFFLINE_DIM = 384
 
@@ -40,15 +39,7 @@ def _local_embed(text: str, dim: int = OFFLINE_DIM) -> np.ndarray:
 class EmbeddingClient:
     def __init__(self, config: DeskConfig | None = None, client: Any | None = None) -> None:
         self.config = config or DeskConfig.from_env()
-        if client is not None:
-            self._client = client
-        elif self.config.mock_llm or not self.config.api_key:
-            self._client = None
-        else:
-            kwargs: dict[str, Any] = {"api_key": self.config.api_key}
-            if self.config.base_url:
-                kwargs["base_url"] = self.config.base_url
-            self._client = OpenAI(**kwargs)
+        self._client = client if client is not None else create_raw_openai_client(self.config, required=False)
 
     def embed_texts(self, texts: list[str]) -> np.ndarray:
         if not texts:

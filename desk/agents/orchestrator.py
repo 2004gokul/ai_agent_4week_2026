@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,7 @@ class LeadOrchestrator:
         blackboard_dir: Path | None = None,
         batch_size: int = 50,
         max_workers: int = 5,
-        per_worker_timeout_s: float = 10.0,
+        per_worker_timeout_s: float = 30.0,
         max_retries: int = 2,
         price_tolerance: float = 1e-4,
         simulated_worker_io_ms: float = 0.0,
