@@ -51,3 +51,8 @@ CREATE TABLE orders (
 - **Ch06 (`desk/tools/`):** Single-round JSON-Schema tool dispatcher (`get_order`, `search_catalog`, `check_stock`, AST `calculate`, `search_policies`).
 - **Ch07 (`desk/agent/loop.py`, `desk/tools/outbox.py`):** Raw `while` ReAct loop with step/token/cost/timeout/duplicate-call guards + `draft_email` outbox writer.
 - **Ch08 (`desk/mcp_server/`):** `meridian-ops` + `filesystem` MCP servers over `stdio` and Streamable HTTP (`2026-07-28`, Bearer `read`/`write` scopes). Pure MCP client agent in `desk/agent/loop.py`.
+
+---
+
+## 5. Stage 4 Architecture (Challenges 09–10)
+- **Ch09 (`desk/memory/`):** `BudgetMeter` (prefix cache accounting), `sanitize_tool_output` disk offload, `compact_messages` goal-pinned compaction, `OnDemandToolCatalog` (`tool_search`), `Scratchpad`, and `CustomerMemoryStore`.

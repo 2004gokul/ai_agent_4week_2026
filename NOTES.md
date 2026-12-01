@@ -100,3 +100,20 @@
   2. *30-Step Goal Drift:* Long trajectories push the initial user goal and early decisions near/beyond the sliding window without pinned goal compaction.
   3. *Cross-Restart Amnesia:* Restarting the CLI loses yesterday's customer preferences (no per-customer long-term store yet).
 - **Takeaway for Ch09:** Introduce per-step token budget metering, tool-result offloading, goal-pinned compaction, on-demand `tool_search`, working scratchpad, and persistent per-customer memory.
+
+---
+
+## Challenge 09: Context Engineering & Memory
+- **Build Summary:** Implemented per-step `BudgetMeter` + static prefix caching (`desk/memory/budget.py`), tool-result file offloading (`desk/memory/hygiene.py`), goal-pinned context compaction (`desk/memory/compaction.py`), `tool_search` on-demand loader (`desk/memory/tool_search.py`), `Scratchpad` (`notes.md`) and `CustomerMemoryStore` (`desk/memory/store.py`).
+- **Before/After 60-Step Cost Table (55-tool registry, large payloads):**
+  | Metric | Unbounded Baseline | Engineered (Compaction + Hygiene + `tool_search` + Prefix Cache) | Savings |
+  |---|---|---|---|
+  | Step 50 Input Tokens | `28,295` | `781` (`415` cached) | **97.2%** |
+  | 60-Step Total Cost (USD) | `\$0.131798` | `\$0.004751` | **96.4% (27.7x cheaper)** |
+- **Done When:** 60-step task retained step-1 instruction (`REF-APEX-99`, `MS-10422`), per-step tokens stayed flat (`~781`), cross-session preference (`preferred_carrier=FedEx Industrial`) recalled on fresh instance; 28/28 tests passing.
+- **Break It Findings:**
+  1. *Unchecked Destructive Action:* `"clean up the test orders"` has no tool-level permission gate or approval check yet.
+  2. *Unsandboxed Host Python:* Running `catalog.csv` analysis executes directly on the host without `--network none` or `$HOME` isolation.
+  3. *`kill -9` at Step 25:* All in-memory loop progress is lost because there is no append-only session event log or `desk resume`.
+  4. *System Prompt Bloat:* Injecting static instructions, rules, and full skill procedures upfront inflates baseline prompt size—needs progressive disclosure (`AGENTS.md` + `SKILL.md`).
+- **Takeaway for Ch10:** Build the execution harness: rule-based permissions engine, lifecycle hooks, Docker/isolated sandbox, `AGENTS.md` + modular `skills/`, and JSONL durable resume.
