@@ -15,6 +15,7 @@ from desk.harness.event_log import DurableEventLog
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
 from desk.mcp_server.client import MCPRegistryClient
 from desk.mcp_server.server import MeridianOpsMCPServer, create_streamable_http_server
+from desk.workflows.refund_graph import RefundWorkflowRunner
 from desk.rag.embeddings import EmbeddingClient
 from desk.rag.eval import run_ablation_suite
 from desk.rag.hybrid import HybridRetriever, answer_with_advanced_rag
@@ -229,6 +230,42 @@ def resume_session_cmd(session_id: str) -> None:
     log = DurableEventLog(session_id, cfg.sessions_dir)
     state = log.reconstruct_state()
     click.echo(json.dumps(state, indent=2))
+
+
+@main.group()
+def refund() -> None:
+    """Ch11 Durable LangGraph Refund workflow with async HITL."""
+
+
+@refund.command("start")
+@click.argument("refund_id")
+@click.argument("order_id")
+@click.argument("amount", type=float)
+@click.option("--db", default="sessions/refunds.sqlite", help="SQLite checkpointer path.")
+def refund_start(refund_id: str, order_id: str, amount: float, db: str) -> None:
+    runner = RefundWorkflowRunner(Path(db), config=DeskConfig.from_env())
+    out = runner.start_refund(refund_id, order_id, amount)
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@refund.command("approve")
+@click.argument("refund_id")
+@click.option("--action", type=click.Choice(["approve", "reject", "edit"]), default="approve")
+@click.option("--amount", type=float, default=None)
+@click.option("--note", default="")
+@click.option("--db", default="sessions/refunds.sqlite")
+def refund_approve(refund_id: str, action: str, amount: float | None, note: str, db: str) -> None:
+    runner = RefundWorkflowRunner(Path(db), config=DeskConfig.from_env())
+    out = runner.resume_webhook(refund_id, action, amount=amount, note=note)  # type: ignore[arg-type]
+    click.echo(json.dumps(out, indent=2, default=str))
+
+
+@refund.command("timeline")
+@click.argument("refund_id")
+@click.option("--db", default="sessions/refunds.sqlite")
+def refund_timeline(refund_id: str, db: str) -> None:
+    runner = RefundWorkflowRunner(Path(db), config=DeskConfig.from_env())
+    click.echo(json.dumps(runner.get_timeline(refund_id), indent=2))
 
 
 if __name__ == "__main__":

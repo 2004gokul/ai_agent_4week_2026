@@ -57,3 +57,9 @@ CREATE TABLE orders (
 ## 5. Stage 4 Architecture (Challenges 09–10)
 - **Ch09 (`desk/memory/`):** `BudgetMeter` (prefix cache accounting), `sanitize_tool_output` disk offload, `compact_messages` goal-pinned compaction, `OnDemandToolCatalog` (`tool_search`), `Scratchpad`, and `CustomerMemoryStore`.
 - **Ch10 (`AGENTS.md`, `skills/`, `desk/harness/`):** `PermissionsEngine` + `HookManager` + isolated Python sandbox (`--network none`) + `SkillsLoader` + `DurableEventLog` (`sessions/<id>.jsonl`).
+
+---
+
+## 6. Stage 5 Architecture (Challenges 11–12)
+- **Ch11 (`desk/workflows/refund_graph.py`, `sqlite_saver.py`):** LangGraph Refund StateGraph:
+  `intake_validate -> parallel(fraud, policy) -> route(auto | human_interrupt | reject) -> idempotent execute_payout -> evaluator_optimizer_email (max 2 rounds)`

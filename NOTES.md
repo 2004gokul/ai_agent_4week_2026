@@ -127,3 +127,12 @@
   1. *Async Manager Approval:* Refunds >₹5,000 requiring next-day manager sign-off cannot block a terminal `input()` prompt—returns `needs_approval` and stalls without durable state suspension.
   2. *Step-Order Non-Determinism:* Running an unconstrained loop 10 times exposed probabilistic step ordering (emailing customer before manager approval).
 - **Takeaway for Ch11:** Move critical multi-step flows like Refunds into an explicit LangGraph state graph with SQLite checkpointing, async HITL pause/resume, idempotency keys, and deterministic step ordering.
+
+---
+
+## Challenge 11: Durable Workflows + HITL
+- **Build Summary:** Built explicit LangGraph `StateGraph` refund workflow (`desk/workflows/refund_graph.py`) backed by custom `SQLiteCheckpointSaver` (`desk/workflows/sqlite_saver.py`) and `IdempotencyLedger`. Implemented Prompt Chaining, Parallelization (concurrent fraud + policy checks), Routing (`auto_approve`/`human_approve`/`reject`), Evaluator-Optimizer (2-round email critique), and async HITL `interrupt`/`Command(resume=...)` exposed via `desk refund` CLI and webhook handler.
+- **Done When:** Killing worker during `human_approval_gate` wait, restarting fresh runner, and approving executed payout **exactly once** (`count_payouts == 1`); 10 runs followed identical deterministic step order; `edit` amount path adjusted payout to ₹6,200.00; 37/37 tests passing.
+- **Break It Findings:**
+  1. *500-Order Sequential Single-Agent Audit:* Scanning all 500 orders in one accumulating context inflated context from **`285` tokens at Order #3** to **`28,500` tokens at Order #300** (100x bloat, driving serial LLM latency & drift on late batches).
+- **Takeaway for Ch12:** Partition the 500 orders across isolated parallel subagents (`PricingAuditor`, `PolicyAuditor`, `Summariser`) + independent `Verifier` + A2A protocol.
