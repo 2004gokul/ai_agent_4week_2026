@@ -1,0 +1,4 @@
+From: maint@indusworks.org
+Subject: Order status & new valve request
+
+Please check MS-10401 delivery status, and add a new order for 10 units of 2-inch brass ball valve, high urgency.

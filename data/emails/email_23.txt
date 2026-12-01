@@ -1,0 +1,4 @@
+From: eng@crestlinemfg.com
+Subject: Torque spec for 2-inch brass valve
+
+Quick engineering question: what is the max installation torque and temperature limit for the 2-inch brass ball valve?

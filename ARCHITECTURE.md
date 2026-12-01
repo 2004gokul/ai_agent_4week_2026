@@ -1,0 +1,33 @@
+# Meridian Desk — Architecture & Evolution
+
+## 1. Data Layer (`seed/` & `data/`)
+
+### `data/catalog.csv`
+- **Rows:** 200 industrial supply products (deterministic seed `42`).
+- **Columns:** `sku`, `name`, `category`, `unit_price`, `stock`, `specs`
+- **Sample Key SKU:** `MS-VLV-0200` — *2-inch Brass Ball Valve* (`₹1,875.00`).
+
+### `data/orders.db` (SQLite)
+```sql
+CREATE TABLE orders (
+    id TEXT PRIMARY KEY,
+    customer TEXT NOT NULL,
+    line_items TEXT NOT NULL,
+    status TEXT NOT NULL,
+    order_date TEXT NOT NULL,
+    promised_date TEXT NOT NULL,
+    shipped_date TEXT,
+    carrier TEXT NOT NULL,
+    total REAL NOT NULL,
+    notes TEXT DEFAULT ''
+);
+```
+- **Rows:** 500 orders (`MS-10001` .. `MS-10500`), including `MS-10422` and delayed `Apex Industries` orders (>5 days past `promised_date`).
+- **Planted Anomaly Registry (`seed/anomaly_key.json`):** Exactly 10 orders contain line-item `unit_price` discrepancies relative to `data/catalog.csv`.
+
+### `data/policies/`
+- 12 Markdown policy documents covering returns, bulk pricing, shipping rates, credit terms, warranty, hazardous goods, cancellations, custom fabrication, QA, SKU specs (`MS-VLV-0200`), and delay SLAs.
+- Includes Markdown tables (`bulk_pricing.md`, `shipping_rates.md`, `credit_terms.md`) and two contradicting return policies with distinct effective dates (`returns_2024.md` vs. `returns_2026.md`).
+
+### `data/emails/`
+- 30 customer emails covering `order`, `status`, `complaint`, `return`, and multi-intent requests using plain-English product descriptions.

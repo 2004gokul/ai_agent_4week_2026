@@ -1,0 +1,4 @@
+From: purchasing@horizonsteel.com
+Subject: Invoice mismatch complaint
+
+On order MS-10030 we were billed higher than your published price for forged valves. Please verify the unit price and issue a refund for the difference.

@@ -1,0 +1,26 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.venv/
+venv/
+
+# Local runtime state & databases
+*.sqlite
+*.sqlite3
+sessions/
+outbox/
+traces/
+needs_review/
+.index/
+tmp/
+logs/
