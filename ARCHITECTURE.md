@@ -38,3 +38,8 @@ CREATE TABLE orders (
 - **Ch01 (`desk/llm.py`, `desk/cli.py`):** Single-turn raw OpenAI SDK wrapper with 3-attempt exponential backoff (`0.5s`, `1.0s`) and token/latency/cost footer.
 - **Ch02 (`desk/chat.py`, `desk/llm.py`):** Streaming REPL with sliding-window turn/token cap, cumulative cost meter, and JSON session persistence (`sessions/<name>.json`).
 - **Ch03 (`desk/schemas.py`, `desk/extract.py`):** JSON Schema extraction into `OrderRequest` with 2-round Pydantic repair loop and `needs_review/` quarantine.
+
+---
+
+## 3. Stage 2 Architecture (Challenges 04–05)
+- **Ch04 (`desk/rag/naive.py`, `desk/rag/embeddings.py`):** Fixed 500-token chunking -> FAISS `IndexFlatIP` -> top-4 dense retrieval with `[file#idx]` citation prompt.

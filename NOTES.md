@@ -38,3 +38,15 @@
   1. *Hallucinated SKUs:* Comparing extracted `sku_or_desc` values against `data/catalog.csv` showed **3 hallucinated SKUs** (`MS-VLV-9999`), **0 valid SKUs**, and **17 unmapped plain-English descriptions** because the extractor has no catalog lookup.
   2. *Unsourced Policy Fabrication:* Chat still fabricates policy details (e.g., 14-day return window) without retrieved policy documents.
 - **Takeaway for Ch04:** Ground policy answers in ingested documents via local vector retrieval (RAG) before adding live catalog/order tools.
+
+---
+
+## Challenge 04: Naive RAG
+- **Build Summary:** Implemented `desk ingest` (`desk/rag/naive.py`, `desk/rag/embeddings.py`) with 500-token/50-overlap fixed chunking, idempotent FAISS `IndexFlatIP` upsert keyed by deterministic `chunk_id`, and `desk ask --rag naive` grounded citation prompting (`[file#idx]` or `"not in the documents"`).
+- **Metrics:** Re-running `desk ingest` added `0` duplicate vectors (`total_vectors=12`); out-of-scope Bitcoin query returned `"not in the documents"`; 15/15 tests passing.
+- **Break It Findings:**
+  1. *Exact SKU (`MS-VLV-0200`):* Dense-only retrieval + single-token overlap missed exact SKU match and returned `"not in the documents"`.
+  2. *Markdown Table:* Fixed-size whitespace chunking flattened Markdown table rows (`| Tier 2 | ...`) into continuous prose alongside unrelated `shipping_rates.md#0`.
+  3. *Contradicting Policy Docs:* Querying `"opened-item return window"` retrieved both `returns_2024.md#0` (14 days) and `returns_2026.md#0` (30 days) with no effective-date precedence.
+  4. *Vague Chat Follow-up:* `"what about for bulk?"` failed (`"not in the documents"`) due to no conversational query rewriting.
+- **Takeaway for Ch05:** Build an eval-first 40-question golden set and upgrade to structure-aware Markdown chunking, BM25+Dense RRF hybrid search, cross-encoder/semantic reranking, query rewriting, and effective-date metadata filtering.

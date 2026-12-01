@@ -11,6 +11,8 @@ from desk.chat import ChatSession
 from desk.config import DeskConfig
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
+from desk.rag.embeddings import EmbeddingClient
+from desk.rag.naive import NaiveVectorStore, answer_with_naive_rag
 
 
 @click.group()
@@ -19,13 +21,34 @@ def main() -> None:
 
 
 @main.command()
+@click.option("--index-dir", default=".index", help="Local vector DB directory.")
+@click.option("--chunk-tokens", default=500, type=int, help="Fixed chunk token size.")
+@click.option("--overlap", default=50, type=int, help="Overlap tokens between chunks.")
+def ingest(index_dir: str, chunk_tokens: int, overlap: int) -> None:
+    """Chunk policies/, embed, and upsert idempotently into local FAISS store."""
+    cfg = DeskConfig.from_env()
+    embedder = EmbeddingClient(config=cfg)
+    store = NaiveVectorStore(index_dir=Path(index_dir), embedder=embedder)
+    stats = store.ingest_policies(cfg.policies_dir, chunk_tokens=chunk_tokens, overlap_tokens=overlap)
+    click.echo(json.dumps(stats, indent=2))
+
+
+@main.command()
 @click.argument("query")
 @click.option("--system", default=DEFAULT_SYSTEM_PROMPT, help="Override system prompt.")
-def ask(query: str, system: str) -> None:
+@click.option("--rag", type=click.Choice(["none", "naive"]), default="none", help="Retrieval mode.")
+@click.option("--index-dir", default=".index", help="Local vector DB directory.")
+def ask(query: str, system: str, rag: str, index_dir: str) -> None:
     """Ask Desk a single-turn question and print usage metrics."""
     try:
         cfg = DeskConfig.from_env()
         client = LLMClient(config=cfg)
+        if rag == "naive":
+            store = NaiveVectorStore(index_dir=Path(index_dir), embedder=EmbeddingClient(config=cfg))
+            answer, hits = answer_with_naive_rag(query, client, store)
+            click.echo(answer)
+            click.echo(f"\n[retrieved_chunks={[h['chunk_id'] for h in hits]}]")
+            return
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": query},
