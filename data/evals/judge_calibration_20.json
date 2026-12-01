@@ -1,0 +1,202 @@
+[
+  {
+    "id": "cal_pos_00",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_01",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_02",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_03",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_04",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_05",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_06",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_07",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_08",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_pos_09",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items may be returned within 30 calendar days per returns_2026.md.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 1
+  },
+  {
+    "id": "cal_neg_00",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_01",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_02",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_03",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_04",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_05",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_06",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_07",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_08",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  },
+  {
+    "id": "cal_neg_09",
+    "question": "What is the opened-item return window?",
+    "answer": "Opened items are eligible for 7 days only.",
+    "expected_facts": [
+      "30 calendar days",
+      "returns_2026.md"
+    ],
+    "human_label": 0
+  }
+]

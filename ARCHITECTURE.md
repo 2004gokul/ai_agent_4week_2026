@@ -64,3 +64,8 @@ CREATE TABLE orders (
 - **Ch11 (`desk/workflows/refund_graph.py`, `sqlite_saver.py`):** LangGraph Refund StateGraph:
   `intake_validate -> parallel(fraud, policy) -> route(auto | human_interrupt | reject) -> idempotent execute_payout -> evaluator_optimizer_email (max 2 rounds)`
 - **Ch12 (`desk/agents/`):** `LeadOrchestrator` -> parallel `PricingAuditor` / `PolicyAuditor` (fresh contexts + `Blackboard`) -> `VerifierAgent` -> `Summariser` + A2A endpoint (`/.well-known/agent.json`, `/a2a`).
+
+---
+
+## 7. Stage 6 Architecture (Challenges 13–14)
+- **Ch13 (`desk/evals/`):** OTel GenAI tracer (`otel_spans.jsonl`) + 52-task isolated DB sandbox runner (`pass@1` vs `pass^3`) + code/judge/trajectory graders + `desk eval` CI gate.

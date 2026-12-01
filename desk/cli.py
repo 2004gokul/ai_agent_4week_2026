@@ -11,6 +11,7 @@ from desk.agent.loop import run_agent_loop
 from desk.agents.orchestrator import LeadOrchestrator
 from desk.chat import ChatSession
 from desk.config import DeskConfig
+from desk.evals.runner import build_default_eval_datasets, run_eval_suite
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
 from desk.harness.event_log import DurableEventLog
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
@@ -277,6 +278,31 @@ def audit_orders(batch_size: int, workers: int) -> None:
     orch = LeadOrchestrator(config=DeskConfig.from_env(), batch_size=batch_size, max_workers=workers)
     report = orch.run_full_audit()
     click.echo(json.dumps(report, indent=2))
+
+
+@main.command("eval")
+@click.option("--min-pass-rate", default=0.90, type=float, help="Minimum pass^k CI gate.")
+@click.option("--trials", default=3, type=int, help="Trials per task for pass@1 vs pass^k.")
+@click.option("--prompt-variant", type=click.Choice(["standard", "degraded"]), default="standard")
+def eval_ci_gate(min_pass_rate: float, trials: int, prompt_variant: str) -> None:
+    """Ch13 run 52-task eval suite with OTel spans and exit non-zero if CI gate fails."""
+    cfg = DeskConfig.from_env()
+    evals_dir = cfg.data_dir / "evals"
+    tasks_path = evals_dir / "tasks_50.json"
+    cal_path = evals_dir / "judge_calibration_20.json"
+    if not tasks_path.exists() or not cal_path.exists():
+        build_default_eval_datasets(evals_dir)
+    scorecard = run_eval_suite(
+        tasks_path,
+        cal_path,
+        trials=trials,
+        min_pass_rate=min_pass_rate,
+        prompt_variant=prompt_variant,
+        traces_dir=cfg.data_dir.parent / "traces",
+    )
+    click.echo(json.dumps(scorecard, indent=2))
+    if not scorecard["ci_gate_passed"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
