@@ -50,3 +50,22 @@
   3. *Contradicting Policy Docs:* Querying `"opened-item return window"` retrieved both `returns_2024.md#0` (14 days) and `returns_2026.md#0` (30 days) with no effective-date precedence.
   4. *Vague Chat Follow-up:* `"what about for bulk?"` failed (`"not in the documents"`) due to no conversational query rewriting.
 - **Takeaway for Ch05:** Build an eval-first 40-question golden set and upgrade to structure-aware Markdown chunking, BM25+Dense RRF hybrid search, cross-encoder/semantic reranking, query rewriting, and effective-date metadata filtering.
+
+---
+
+## Challenge 05: Advanced RAG, Measured
+- **Build Summary:** Created 40-question golden set (`data/evals/rag_golden_40.json`), structure-aware Markdown chunker preserving whole tables and effective-date metadata (`desk/rag/chunker.py`), BM25Okapi (`desk/rag/bm25.py`), Hybrid RRF + Reranking + Query Rewriting + Effective-Date Filtering (`desk/rag/hybrid.py`, `desk/rag/reranker.py`), and `desk rag-eval` ablation suite (`desk/rag/eval.py`).
+- **Ablation Table (`40` Golden Questions):**
+  | Stage | Recall@5 | MRR | Faithfulness |
+  |---|---|---|---|
+  | 1. Naive Fixed-Size Dense (source-level) | 1.0000 | 0.9625 | — |
+  | 2. Structure-Aware Dense | 1.0000 | 0.9083 | — |
+  | 3. Structure-Aware BM25 | 1.0000 | 0.9125 | — |
+  | 4. Hybrid BM25 + Dense (RRF) | 1.0000 | 0.9125 | — |
+  | 5. Hybrid RRF + Rerank + Effective-Date Filter | **1.0000** | **0.9625** | **0.9250** |
+- **Done When:** Exact SKU `MS-VLV-0200` retrieved & answered (`600 WOG`, `110 Nm`); contradicting return window answered from `returns_2026.md` (`30 calendar day`, `2026-01-01`, explicitly noting `returns_2024.md` superseded).
+- **Break It Findings:**
+  1. *Live DB Query:* `"Where is order MS-10422 right now?"` retrieved policy docs (`order_cancellations.md`)—static RAG cannot query live SQLite `orders.db`.
+  2. *LLM Math Query:* `"What is a 12% bulk discount on 340 units at ₹1,875 each?"` retrieved the `12%` discount table, but RAG cannot deterministically compute `(340 * 1875) * 0.88 = ₹561,000`.
+  3. *Action Query:* `"Cancel that order."` retrieved cancellation rules but read-only RAG cannot mutate order state or draft communications.
+- **Takeaway for Ch06:** Give the model deterministic tools (`get_order`, `search_catalog`, `check_stock`, `calculate`, `search_policies`) via function calling.

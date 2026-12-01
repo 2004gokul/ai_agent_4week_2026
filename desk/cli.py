@@ -12,6 +12,8 @@ from desk.config import DeskConfig
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
 from desk.rag.embeddings import EmbeddingClient
+from desk.rag.eval import run_ablation_suite
+from desk.rag.hybrid import HybridRetriever, answer_with_advanced_rag
 from desk.rag.naive import NaiveVectorStore, answer_with_naive_rag
 
 
@@ -22,21 +24,26 @@ def main() -> None:
 
 @main.command()
 @click.option("--index-dir", default=".index", help="Local vector DB directory.")
+@click.option("--mode", type=click.Choice(["naive", "hybrid"]), default="hybrid", help="Ingest index mode.")
 @click.option("--chunk-tokens", default=500, type=int, help="Fixed chunk token size.")
 @click.option("--overlap", default=50, type=int, help="Overlap tokens between chunks.")
-def ingest(index_dir: str, chunk_tokens: int, overlap: int) -> None:
-    """Chunk policies/, embed, and upsert idempotently into local FAISS store."""
+def ingest(index_dir: str, mode: str, chunk_tokens: int, overlap: int) -> None:
+    """Ingest policies/ into local vector & hybrid search index."""
     cfg = DeskConfig.from_env()
     embedder = EmbeddingClient(config=cfg)
-    store = NaiveVectorStore(index_dir=Path(index_dir), embedder=embedder)
-    stats = store.ingest_policies(cfg.policies_dir, chunk_tokens=chunk_tokens, overlap_tokens=overlap)
+    if mode == "naive":
+        store = NaiveVectorStore(index_dir=Path(index_dir), embedder=embedder)
+        stats = store.ingest_policies(cfg.policies_dir, chunk_tokens=chunk_tokens, overlap_tokens=overlap)
+    else:
+        retriever = HybridRetriever(index_dir=Path(index_dir) / "hybrid", embedder=embedder)
+        stats = retriever.ingest(cfg.policies_dir)
     click.echo(json.dumps(stats, indent=2))
 
 
 @main.command()
 @click.argument("query")
 @click.option("--system", default=DEFAULT_SYSTEM_PROMPT, help="Override system prompt.")
-@click.option("--rag", type=click.Choice(["none", "naive"]), default="none", help="Retrieval mode.")
+@click.option("--rag", type=click.Choice(["none", "naive", "hybrid"]), default="none", help="Retrieval mode.")
 @click.option("--index-dir", default=".index", help="Local vector DB directory.")
 def ask(query: str, system: str, rag: str, index_dir: str) -> None:
     """Ask Desk a single-turn question and print usage metrics."""
@@ -48,6 +55,14 @@ def ask(query: str, system: str, rag: str, index_dir: str) -> None:
             answer, hits = answer_with_naive_rag(query, client, store)
             click.echo(answer)
             click.echo(f"\n[retrieved_chunks={[h['chunk_id'] for h in hits]}]")
+            return
+        if rag == "hybrid":
+            retriever = HybridRetriever(index_dir=Path(index_dir) / "hybrid", embedder=EmbeddingClient(config=cfg))
+            if not retriever.meta_path.exists():
+                retriever.ingest(cfg.policies_dir)
+            out = answer_with_advanced_rag(query, client, retriever)
+            click.echo(out["answer"])
+            click.echo(f"\n[retrieved_chunks={[h['chunk_id'] for h in out['hits']]}]")
             return
         messages = [
             {"role": "system", "content": system},
@@ -128,6 +143,17 @@ def extract(labels: str) -> None:
     if labels_path.exists():
         report["accuracy"] = score_extraction_accuracy(summary.results_path, labels_path)
     report["sku_audit"] = count_hallucinated_skus(summary.results_path, cfg.catalog_path)
+    click.echo(json.dumps(report, indent=2))
+
+
+@main.command("rag-eval")
+@click.option("--golden", default="data/evals/rag_golden_40.json", help="40-question RAG golden dataset.")
+@click.option("--index-dir", default=".index", help="Index workspace.")
+def rag_eval(golden: str, index_dir: str) -> None:
+    """Run Ch05 RAG ablation suite and output Recall@5, MRR, and faithfulness."""
+    cfg = DeskConfig.from_env()
+    client = LLMClient(config=cfg)
+    report = run_ablation_suite(Path(golden), cfg.policies_dir, Path(index_dir), client=client)
     click.echo(json.dumps(report, indent=2))
 
 
