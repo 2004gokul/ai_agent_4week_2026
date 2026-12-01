@@ -49,3 +49,4 @@ CREATE TABLE orders (
 
 ## 4. Stage 3 Architecture (Challenges 06–08)
 - **Ch06 (`desk/tools/`):** Single-round JSON-Schema tool dispatcher (`get_order`, `search_catalog`, `check_stock`, AST `calculate`, `search_policies`).
+- **Ch07 (`desk/agent/loop.py`, `desk/tools/outbox.py`):** Raw `while` ReAct loop with step/token/cost/timeout/duplicate-call guards + `draft_email` outbox writer.

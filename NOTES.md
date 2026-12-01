@@ -78,3 +78,14 @@
 - **Break It Findings:**
   1. *Single-Round Bottleneck:* Asking `"For every Apex Industries order delayed >5 days, check if items are back in stock and draft an apology quoting the policy clause"` retrieved Delay SLA Clause §4.2 in turn 1, then halted because single-round dispatch cannot chain `list_orders -> check_stock -> search_policies -> draft_email` dynamically.
 - **Takeaway for Ch07:** Replace single-round dispatch with an autonomous multi-step `while` ReAct loop bounded by step, token/cost, timeout, and duplicate-call guards.
+
+---
+
+## Challenge 07: Agent Loop from Scratch
+- **Build Summary:** Implemented raw `while` ReAct loop (`desk/agent/loop.py`, zero agent frameworks) with step cap, token/USD budget cap, wall-clock timeout, duplicate-call loop detector, `draft_email` write tool (`desk/tools/outbox.py`), `list_orders` tool, and live step trace (`desk run`).
+- **Metrics:** Apex Industries delayed >5d workflow completed in `4` ReAct steps (`11` orders, `18` SKUs checked, apology citing `Delay SLA Clause §4.2` written to `outbox/`, `7,048` tokens, `\$0.001762`, `0.7533s`); impossible tasks halted cleanly on `duplicate_loop` and `budget_cap`; 22/22 tests passing.
+- **Break It Findings:**
+  1. *IDE Tool Exposure:* Exposing `desk/tools/business.py` to an external IDE fails without custom transport wrappers because tools are bound to Python classes & OpenAI JSON-Schema dicts.
+  2. *3rd-Party API Glue Code:* Each new integration (Slack/carrier) currently requires bespoke validator + dispatcher + schema registration (~40–60 LOC per tool inside `desk/tools/dispatcher.py`).
+  3. *$N \times M$ Complexity:* Connecting **5 agents × 10 systems** without a shared protocol requires **$5 \times 10 = 50$** bespoke adapters, compared to **$5 + 10 = 15$** adapters with a standard protocol like MCP.
+- **Takeaway for Ch08:** Extract all business tools, policy resources, and prompt templates into a standalone `meridian-ops` MCP server (`stdio` + Streamable HTTP) and turn the agent into a pure MCP client.

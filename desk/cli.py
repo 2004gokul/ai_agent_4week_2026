@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 import click
 
+from desk.agent.loop import run_agent_loop
 from desk.chat import ChatSession
 from desk.config import DeskConfig
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
@@ -168,6 +169,35 @@ def tools_ask(query: str) -> None:
     dispatcher = ToolDispatcher(BusinessToolbox(config=cfg))
     out = run_single_round_tools(query, client, dispatcher)
     click.echo(json.dumps(out, indent=2))
+
+
+@main.command("run")
+@click.argument("goal")
+@click.option("--max-steps", default=10, type=int, help="Maximum ReAct steps.")
+@click.option("--max-cost-usd", default=0.50, type=float, help="USD budget cap.")
+def run_agent(goal: str, max_steps: int, max_cost_usd: float) -> None:
+    """Ch07 autonomous ReAct agent loop with live step trace."""
+    cfg = DeskConfig.from_env()
+    client = LLMClient(config=cfg)
+    dispatcher = ToolDispatcher(BusinessToolbox(config=cfg))
+
+    def _print_step(st) -> None:
+        click.echo(f"[step {st.step}] {st.action} tool={st.tool_name} ok={st.ok} | {st.summary}")
+
+    res = run_agent_loop(
+        goal,
+        client,
+        dispatcher,
+        max_steps=max_steps,
+        max_cost_usd=max_cost_usd,
+        on_trace=_print_step,
+    )
+    click.echo("\n=== Final Answer ===")
+    click.echo(res.answer)
+    click.echo(
+        f"\n[stop_reason={res.stop_reason} | steps={res.steps} | tokens={res.total_tokens} "
+        f"| cost=${res.total_cost_usd:.6f} | elapsed={res.elapsed_seconds}s]"
+    )
 
 
 if __name__ == "__main__":

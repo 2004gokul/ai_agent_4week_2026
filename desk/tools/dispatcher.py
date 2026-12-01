@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, ValidationError
 from desk.llm import LLMClient
 from desk.schemas import ToolResult
 from desk.tools.business import BusinessToolbox
+from desk.tools.outbox import draft_email
 
 
 class GetOrderArgs(BaseModel):
@@ -32,6 +33,18 @@ class CalculateArgs(BaseModel):
 
 class SearchPoliciesArgs(BaseModel):
     query: str = Field(..., min_length=1)
+
+
+class ListOrdersArgs(BaseModel):
+    customer: str | None = None
+    status: str | None = None
+    min_days_delayed: int | None = None
+
+
+class DraftEmailArgs(BaseModel):
+    to: str = Field(..., min_length=3)
+    subject: str = Field(..., min_length=2)
+    body: str = Field(..., min_length=5)
 
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -75,6 +88,22 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": SearchPoliciesArgs.model_json_schema(),
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_orders",
+            "description": "Filter orders by customer, status, and minimum days delayed.",
+            "parameters": ListOrdersArgs.model_json_schema(),
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "draft_email",
+            "description": "Write an email draft JSON file to outbox/.",
+            "parameters": DraftEmailArgs.model_json_schema(),
+        },
+    },
 ]
 
 
@@ -97,6 +126,8 @@ class ToolDispatcher:
             "check_stock": CheckStockArgs,
             "calculate": CalculateArgs,
             "search_policies": SearchPoliciesArgs,
+            "list_orders": ListOrdersArgs,
+            "draft_email": DraftEmailArgs,
         }
         self._handlers: dict[str, Callable[..., Any]] = {
             "get_order": lambda a: self.toolbox.get_order(a.order_id),
@@ -104,6 +135,12 @@ class ToolDispatcher:
             "check_stock": lambda a: self.toolbox.check_stock(a.sku),
             "calculate": lambda a: self.toolbox.calculate(a.expression),
             "search_policies": lambda a: self.toolbox.search_policies(a.query),
+            "list_orders": lambda a: self.toolbox.list_orders(
+                customer=a.customer, status=a.status, min_days_delayed=a.min_days_delayed
+            ),
+            "draft_email": lambda a: draft_email(
+                a.to, a.subject, a.body, outbox_dir=self.toolbox.config.outbox_dir
+            ),
         }
 
     def execute(self, tool_name: str, raw_args: str | dict[str, Any]) -> ToolResult:
