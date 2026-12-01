@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from desk.config import DeskConfig
-from desk.llm import LLMClient
+from desk.db import load_catalog_prices, open_sqlite
 from desk.tools.business import BusinessToolbox
 from desk.tools.outbox import draft_email
 from desk.workflows.sqlite_saver import SQLiteCheckpointSaver
@@ -52,8 +50,7 @@ class IdempotencyLedger:
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path)
-        try:
+        with open_sqlite(self.db_path) as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS refund_ledger (
@@ -67,12 +64,9 @@ class IdempotencyLedger:
                 """
             )
             conn.commit()
-        finally:
-            conn.close()
 
     def record_payout_once(self, key: str, refund_id: str, order_id: str, amount: float) -> bool:
-        conn = sqlite3.connect(self.db_path)
-        try:
+        with open_sqlite(self.db_path) as conn:
             cur = conn.execute("SELECT 1 FROM refund_ledger WHERE idempotency_key = ?", (key,)).fetchone()
             if cur is not None:
                 return False
@@ -83,16 +77,11 @@ class IdempotencyLedger:
             )
             conn.commit()
             return True
-        finally:
-            conn.close()
 
     def count_payouts(self, key: str) -> int:
-        conn = sqlite3.connect(self.db_path)
-        try:
+        with open_sqlite(self.db_path) as conn:
             row = conn.execute("SELECT COUNT(*) FROM refund_ledger WHERE idempotency_key = ?", (key,)).fetchone()
             return int(row[0])
-        finally:
-            conn.close()
 
 
 def _retry_step(fn, max_retries: int = 2):
@@ -377,9 +366,7 @@ def audit_500_orders_single_agent_baseline(config: DeskConfig | None = None) -> 
     """Ch11 Break-It baseline: sequential single-agent audit of all 500 orders comparing #3 vs #300."""
     cfg = config or DeskConfig.from_env()
     tb = BusinessToolbox(config=cfg)
-    import csv
-    with cfg.catalog_path.open(encoding="utf-8") as f:
-        catalog_prices = {r["sku"]: float(r["unit_price"]) for r in csv.DictReader(f)}
+    catalog_prices = load_catalog_prices(cfg.catalog_path)
 
     orders = tb.list_orders()
     t0 = time.perf_counter()

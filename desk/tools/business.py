@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import csv
 import datetime as dt
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
 
 from desk.config import DeskConfig
+from desk.db import load_catalog_index, open_sqlite
 from desk.rag.embeddings import EmbeddingClient
 from desk.rag.hybrid import HybridRetriever
 from desk.tools.math_eval import safe_calculate
@@ -35,12 +34,8 @@ class BusinessToolbox:
 
     def get_order(self, order_id: str) -> dict[str, Any]:
         oid = order_id.strip().upper()
-        conn = sqlite3.connect(self.config.db_path)
-        conn.row_factory = sqlite3.Row
-        try:
+        with open_sqlite(self.config.db_path, row_factory=True) as conn:
             row = conn.execute("SELECT * FROM orders WHERE id = ?", (oid,)).fetchone()
-        finally:
-            conn.close()
         if row is None:
             raise KeyError(f"Order '{oid}' not found in orders.db.")
         data = dict(row)
@@ -54,9 +49,7 @@ class BusinessToolbox:
         min_days_delayed: int | None = None,
         reference_date: str = "2026-12-01",
     ) -> list[dict[str, Any]]:
-        conn = sqlite3.connect(self.config.db_path)
-        conn.row_factory = sqlite3.Row
-        try:
+        with open_sqlite(self.config.db_path, row_factory=True) as conn:
             clauses: list[str] = []
             params: list[Any] = []
             if customer:
@@ -70,8 +63,6 @@ class BusinessToolbox:
                 sql += " WHERE " + " AND ".join(clauses)
             sql += " ORDER BY id ASC"
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-        finally:
-            conn.close()
 
         ref = dt.date.fromisoformat(reference_date)
         out: list[dict[str, Any]] = []
@@ -87,51 +78,49 @@ class BusinessToolbox:
 
     def search_catalog(self, query: str, filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         flt = filters or {}
-        q = query.strip().lower()
+        q_tokens = query.strip().lower().split()
         cat_filter = str(flt.get("category", "")).strip().lower()
-        max_price = flt.get("max_price")
+        max_price = float(flt["max_price"]) if flt.get("max_price") is not None else None
         in_stock_only = bool(flt.get("in_stock_only", False))
 
+        rows, _ = load_catalog_index(self.config.catalog_path)
         matches: list[dict[str, Any]] = []
-        with self.config.catalog_path.open(encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                hay = f"{row['sku']} {row['name']} {row['category']} {row['specs']}".lower()
-                if q and not all(tok in hay for tok in q.split()):
-                    continue
-                price = float(row["unit_price"])
-                stock = int(row["stock"])
-                if cat_filter and row["category"].lower() != cat_filter:
-                    continue
-                if max_price is not None and price > float(max_price):
-                    continue
-                if in_stock_only and stock <= 0:
-                    continue
-                matches.append(
-                    {
-                        "sku": row["sku"],
-                        "name": row["name"],
-                        "category": row["category"],
-                        "unit_price": price,
-                        "stock": stock,
-                        "specs": row["specs"],
-                    }
-                )
-        return matches[:20]
+        for row in rows:
+            if q_tokens and not all(tok in row["_hay"] for tok in q_tokens):
+                continue
+            if cat_filter and row["category"].lower() != cat_filter:
+                continue
+            if max_price is not None and row["unit_price"] > max_price:
+                continue
+            if in_stock_only and row["stock"] <= 0:
+                continue
+            matches.append(
+                {
+                    "sku": row["sku"],
+                    "name": row["name"],
+                    "category": row["category"],
+                    "unit_price": row["unit_price"],
+                    "stock": row["stock"],
+                    "specs": row["specs"],
+                }
+            )
+            if len(matches) == 20:
+                break
+        return matches
 
     def check_stock(self, sku: str) -> dict[str, Any]:
         target = sku.strip().upper()
-        with self.config.catalog_path.open(encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                if row["sku"].upper() == target:
-                    stock = int(row["stock"])
-                    return {
-                        "sku": row["sku"],
-                        "name": row["name"],
-                        "stock": stock,
-                        "in_stock": stock > 0,
-                        "unit_price": float(row["unit_price"]),
-                    }
-        raise KeyError(f"SKU '{target}' not found in catalog.csv.")
+        _, by_sku = load_catalog_index(self.config.catalog_path)
+        row = by_sku.get(target)
+        if row is None:
+            raise KeyError(f"SKU '{target}' not found in catalog.csv.")
+        return {
+            "sku": row["sku"],
+            "name": row["name"],
+            "stock": row["stock"],
+            "in_stock": row["stock"] > 0,
+            "unit_price": row["unit_price"],
+        }
 
     def calculate(self, expression: str) -> dict[str, Any]:
         val = safe_calculate(expression)

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import csv
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
 
+from desk.db import load_catalog_prices, open_sqlite
+from desk.llm import estimate_cost
 from desk.schemas import SubagentReport
 
 
@@ -18,15 +18,11 @@ class VerifierAgent:
 
     def __init__(self, db_path: Path, catalog_path: Path) -> None:
         self.db_path = db_path
-        with catalog_path.open(encoding="utf-8") as f:
-            self.catalog_prices = {r["sku"]: float(r["unit_price"]) for r in csv.DictReader(f)}
+        self.catalog_prices = load_catalog_prices(catalog_path)
 
     def verify(self, candidate_mismatches: list[dict[str, Any]]) -> SubagentReport:
-        conn = sqlite3.connect(self.db_path)
-        try:
+        with open_sqlite(self.db_path) as conn:
             rows = conn.execute("SELECT id, line_items FROM orders").fetchall()
-        finally:
-            conn.close()
 
         orders_by_id = {oid: json.loads(raw) for oid, raw in rows}
         verified: list[dict[str, Any]] = []
@@ -50,6 +46,6 @@ class VerifierAgent:
             status="ok" if not rejected else "partial",
             findings=verified,
             tokens_used=tokens_used,
-            cost_usd=round((tokens_used / 1_000_000.0) * 0.15, 8),
+            cost_usd=estimate_cost(tokens_used, 0, "gpt-4o-mini"),
             notes=f"Verified {len(verified)} mismatch(es), rejected {len(rejected)} false positive(s).",
         )

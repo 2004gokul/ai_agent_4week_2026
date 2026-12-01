@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -17,7 +17,7 @@ from desk.tools.outbox import draft_email
 MCP_PROTOCOL_VERSION = "2026-07-28"
 WRITE_TOOLS = {"draft_email"}
 
-# Default token -> scopes registry (can be overridden via constructor or env)
+# Default token -> scopes registry (can be overridden via constructor or MCP_AUTH_TOKEN env var)
 DEFAULT_TOKENS: dict[str, set[str]] = {
     "meridian-dev-token": {"read", "write"},
     "meridian-read-token": {"read"},
@@ -35,7 +35,10 @@ class MeridianOpsMCPServer:
     ) -> None:
         self.config = config or DeskConfig.from_env()
         self.toolbox = BusinessToolbox(config=self.config)
-        self.tokens = tokens or dict(DEFAULT_TOKENS)
+        self.tokens = dict(tokens) if tokens is not None else dict(DEFAULT_TOKENS)
+        env_tok = os.getenv("MCP_AUTH_TOKEN")
+        if env_tok and env_tok not in self.tokens:
+            self.tokens[env_tok] = {"read", "write"}
         self._tool_defs = [
             {
                 "name": t["function"]["name"],

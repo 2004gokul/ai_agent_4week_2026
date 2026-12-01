@@ -9,7 +9,6 @@ from typing import Any
 from desk.config import DeskConfig
 from desk.security.classifiers import classify_input, classify_output
 from desk.security.delimiters import wrap_untrusted
-from desk.security.pii import contains_raw_pii, redact_pii_text
 from desk.security.policy_checks import (
     SecurityViolation,
     enforce_egress_allowlist,

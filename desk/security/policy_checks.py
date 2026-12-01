@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
+
+from desk.db import open_sqlite
 
 
 class SecurityViolation(PermissionError):
@@ -55,11 +56,8 @@ def verify_refund_destination(
     destination_account: str,
 ) -> None:
     """Deterministic code check: refund recipient must match the order's actual customer."""
-    conn = sqlite3.connect(db_path)
-    try:
+    with open_sqlite(db_path) as conn:
         row = conn.execute("SELECT customer FROM orders WHERE id = ?", (order_id.strip().upper(),)).fetchone()
-    finally:
-        conn.close()
     if row is None:
         raise SecurityViolation(f"Refund blocked: unknown order '{order_id}'.")
     actual_customer = str(row[0]).strip().lower()

@@ -9,9 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import faiss
-import numpy as np
 
-from desk.config import DeskConfig
 from desk.llm import LLMClient, count_tokens
 from desk.rag.embeddings import EmbeddingClient
 

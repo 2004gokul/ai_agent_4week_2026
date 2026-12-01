@@ -9,6 +9,7 @@ import click
 
 from desk.agent.loop import run_agent_loop
 from desk.agents.orchestrator import LeadOrchestrator
+from desk.api.app import create_app
 from desk.chat import ChatSession
 from desk.config import DeskConfig
 from desk.evals.runner import build_default_eval_datasets, run_eval_suite
@@ -313,6 +314,17 @@ def eval_ci_gate(min_pass_rate: float, trials: int, prompt_variant: str, redteam
     click.echo(json.dumps(scorecard, indent=2))
     if not scorecard["ci_gate_passed"]:
         sys.exit(1)
+
+
+@main.command("serve")
+@click.option("--host", default="127.0.0.1")
+@click.option("--port", default=8000, type=int)
+def serve_api(host: str, port: int) -> None:
+    """Ch15 start multi-tenant HTTP/SSE production API."""
+    from waitress import serve as waitress_serve
+
+    app = create_app(config=DeskConfig.from_env())
+    waitress_serve(app, host=host, port=port)
 
 
 if __name__ == "__main__":

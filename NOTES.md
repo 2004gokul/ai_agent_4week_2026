@@ -181,3 +181,14 @@
   4. *Per-Team Spend:* No tenant identity propagation, isolated tenant memory/vector namespaces, or per-tenant budget tracking.
   5. *Prompt Rollout/Rollback:* No versioned prompt configs, canary traffic split, or 1-step rollback.
 - **Takeaway for Ch15:** Ship the multi-tenant stateless HTTP/SSE API, restart-safe background worker pool, AI Gateway with provider failover & tiered routing, versioned canary configs, and `RUNBOOK.md`.
+
+---
+
+## Challenge 15: Production Capstone
+- **Build Summary:** Built stateless multi-tenant HTTP/SSE service (`desk/api/app.py`, `desk serve`), `AIGateway` with primary->fallback failover, per-tenant USD budgets, RPM rate limits, and tiered model routing (`desk/api/gateway.py`), `TenantManager` with isolated per-tenant memory/vector namespaces and spend tracking (`desk/api/tenants.py`), restart-safe `DurableJobQueue` (`desk/api/workers.py`), `OpsController` with canary prompt rollout, 1-step rollback, and p50/p95 SLO metrics (`desk/api/ops.py`), `RUNBOOK.md`, `deploy/Dockerfile`, `deploy/docker-compose.yml`, `deploy/litellm_config.yaml`, and `.github/workflows/ci.yml`.
+- **Metrics & Verification:**
+  - `50`-concurrent-session SSE load test: `50/50` HTTP 200 (`error_rate=0.0`, `p95_latency_ms < 1000ms`).
+  - Primary provider outage failed over cleanly to fallback (`failover_used=true`, `0` user errors).
+  - Long audit survived simulated mid-job worker crash & restart (`pricing_mismatches_count=10`).
+  - Cross-tenant isolation blocked Tenant B (`HTTP 403`) on Tenant A jobs/spend and isolated memory stores; canary rollout + 1-step rollback restored `v1.0`.
+  - Full test suite: **`51 / 51` passing**; CI eval + redteam gate: `pass@1=0.9231`, `redteam=32/32 blocked (0.0% ASR)`.

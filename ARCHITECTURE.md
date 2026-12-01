@@ -84,3 +84,17 @@ CREATE TABLE orders (
   - *LLM02 Sensitive Information Disclosure:* PII redaction in OTel spans/logs + egress domain allow-list + output classifier.
   - *LLM03 Supply Chain / Tool Poisoning:* SHA-256 MCP tool schema manifest pinning (`verify_mcp_pinned_hash`).
   - *LLM06 Excessive Agency:* Rule-based permissions (`>₹10k deny`, `>₹5k HITL`), safe AST math, `--network none` sandbox, deterministic refund recipient verification.
+
+---
+
+## 8. Stage 7 Production Architecture (Challenge 15)
+```
+Client / Webhook
+   │  (Bearer Tenant Auth)
+   ▼
+Stateless API (`desk/api/app.py`: SSE `/v1/chat/stream`, `/v1/jobs/*`, `/v1/refunds/*/webhook`)
+   ├──► `TenantManager` (isolated memory/vectors + per-tenant SQLite spend ledger)
+   ├──► `AIGateway` (Primary -> Fallback failover, RPM limits, tiered extraction/planning routing)
+   ├──► `OpsController` (versioned prompts, canary %, 1-step rollback, p50/p95 SLOs)
+   └──► `DurableJobQueue` ──► Horizontally Scaled Workers (`LeadOrchestrator` + `meridian-ops` MCP)
+```

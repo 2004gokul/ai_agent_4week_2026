@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
 import faiss
-import numpy as np
 
-from desk.config import DeskConfig
 from desk.llm import LLMClient
 from desk.rag.bm25 import BM25Index
-from desk.rag.chunker import StructuredChunk, load_all_structured_chunks
+from desk.rag.chunker import load_all_structured_chunks
 from desk.rag.embeddings import EmbeddingClient
 from desk.rag.reranker import rerank_candidates, rewrite_query
 

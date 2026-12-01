@@ -13,6 +13,7 @@ dist/
 build/
 .venv/
 venv/
+.idea/
 
 # Local runtime state & databases
 *.sqlite
