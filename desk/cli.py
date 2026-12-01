@@ -15,6 +15,8 @@ from desk.rag.embeddings import EmbeddingClient
 from desk.rag.eval import run_ablation_suite
 from desk.rag.hybrid import HybridRetriever, answer_with_advanced_rag
 from desk.rag.naive import NaiveVectorStore, answer_with_naive_rag
+from desk.tools.business import BusinessToolbox
+from desk.tools.dispatcher import ToolDispatcher, run_single_round_tools
 
 
 @click.group()
@@ -155,6 +157,17 @@ def rag_eval(golden: str, index_dir: str) -> None:
     client = LLMClient(config=cfg)
     report = run_ablation_suite(Path(golden), cfg.policies_dir, Path(index_dir), client=client)
     click.echo(json.dumps(report, indent=2))
+
+
+@main.command("tools-ask")
+@click.argument("query")
+def tools_ask(query: str) -> None:
+    """Ch06 single-round tool calling over orders, catalog, stock, math, and policies."""
+    cfg = DeskConfig.from_env()
+    client = LLMClient(config=cfg)
+    dispatcher = ToolDispatcher(BusinessToolbox(config=cfg))
+    out = run_single_round_tools(query, client, dispatcher)
+    click.echo(json.dumps(out, indent=2))
 
 
 if __name__ == "__main__":

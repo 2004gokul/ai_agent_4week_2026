@@ -69,3 +69,12 @@
   2. *LLM Math Query:* `"What is a 12% bulk discount on 340 units at ₹1,875 each?"` retrieved the `12%` discount table, but RAG cannot deterministically compute `(340 * 1875) * 0.88 = ₹561,000`.
   3. *Action Query:* `"Cancel that order."` retrieved cancellation rules but read-only RAG cannot mutate order state or draft communications.
 - **Takeaway for Ch06:** Give the model deterministic tools (`get_order`, `search_catalog`, `check_stock`, `calculate`, `search_policies`) via function calling.
+
+---
+
+## Challenge 06: Tool Calling
+- **Build Summary:** Defined JSON-Schema tools (`get_order`, `search_catalog`, `check_stock`, safe AST `calculate`, `search_policies`) in `desk/tools/business.py`, `desk/tools/math_eval.py`, and `desk/tools/dispatcher.py`, with Pydantic validation, parallel single-round execution, structured `ToolResult` errors, and `desk tools-ask` CLI.
+- **Metrics:** `MS-10422` fetched live (`shipped`, `BlueDart Freight`); `calculate("340 * 1875 * (1 - 0.12)") = 561000.0`; unknown `MS-99999` returned graceful structured error; 20/20 tests passing.
+- **Break It Findings:**
+  1. *Single-Round Bottleneck:* Asking `"For every Apex Industries order delayed >5 days, check if items are back in stock and draft an apology quoting the policy clause"` retrieved Delay SLA Clause §4.2 in turn 1, then halted because single-round dispatch cannot chain `list_orders -> check_stock -> search_policies -> draft_email` dynamically.
+- **Takeaway for Ch07:** Replace single-round dispatch with an autonomous multi-step `while` ReAct loop bounded by step, token/cost, timeout, and duplicate-call guards.

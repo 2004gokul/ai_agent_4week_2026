@@ -44,3 +44,8 @@ CREATE TABLE orders (
 ## 3. Stage 2 Architecture (Challenges 04–05)
 - **Ch04 (`desk/rag/naive.py`, `desk/rag/embeddings.py`):** Fixed 500-token chunking -> FAISS `IndexFlatIP` -> top-4 dense retrieval with `[file#idx]` citation prompt.
 - **Ch05 (`desk/rag/chunker.py`, `bm25.py`, `reranker.py`, `hybrid.py`, `eval.py`):** Structure-aware Markdown splitting (tables intact) -> BM25 + Dense RRF (top-20) -> Effective-date superseding filter -> Reranker (top-5) + conversational query rewriter.
+
+---
+
+## 4. Stage 3 Architecture (Challenges 06–08)
+- **Ch06 (`desk/tools/`):** Single-round JSON-Schema tool dispatcher (`get_order`, `search_catalog`, `check_stock`, AST `calculate`, `search_policies`).
