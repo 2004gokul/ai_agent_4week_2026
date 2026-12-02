@@ -4,6 +4,70 @@ This guide maps **how requests flow end-to-end** across the codebase and **which
 
 ---
 
+## Overall Architecture Diagram
+
+Open this file in a Markdown preview that supports Mermaid to view the diagrams.
+The overview below groups the main entry points, execution paths, and storage;
+the diagrams that follow show the individual files in more detail.
+
+```mermaid
+flowchart TB
+    USER(["User / Client"])
+
+    subgraph ENTRY["Entry points"]
+        CLI["CLI commands<br/>desk/cli.py"]
+        API["HTTP / SSE API<br/>desk/api/app.py"]
+        AUTH["Bearer authentication and tenant isolation<br/>desk/api/tenants.py"]
+    end
+
+    subgraph EXEC["Request execution"]
+        CHAT["Ask / Chat / Extract<br/>desk/chat.py + desk/extract.py"]
+        GUARD["Input classification<br/>desk/security/classifiers.py"]
+        GW["AI gateway<br/>Failover and usage budgets"]
+        LLM["LLM client<br/>desk/llm.py"]
+        RAG["Policy retrieval<br/>desk/rag/"]
+        AGENT["Agent loop<br/>desk/agent/loop.py"]
+        MCP["MCP client and servers<br/>desk/mcp_server/"]
+        TOOLS["Business, calculation, and draft tools<br/>desk/tools/"]
+        REFUND["Refund workflow<br/>desk/workflows/refund_graph.py"]
+        QUEUE["Durable audit job queue<br/>desk/api/workers.py"]
+        AUDIT["Audit orchestrator and workers<br/>desk/agents/"]
+    end
+
+    subgraph STORE["Data and artifacts"]
+        POLICY[("Policy documents and search index")]
+        DATA[("Orders SQLite database and catalog CSV")]
+        STATE[("Workflow checkpoints and payout ledger")]
+        OUTBOX[("Email drafts in outbox")]
+    end
+
+    USER --> CLI
+    USER --> API
+    API --> AUTH
+    AUTH -->|"chat"| GUARD
+    GUARD --> GW --> LLM
+    CLI -->|"ask / chat / extract"| CHAT --> LLM
+    CLI -->|"ingest / rag-eval"| RAG
+    RAG <--> POLICY
+    CLI -->|"run"| AGENT --> MCP --> TOOLS
+    TOOLS --> DATA
+    TOOLS --> OUTBOX
+    CLI -->|"refund"| REFUND
+    AUTH -->|"refund start / webhook"| REFUND
+    REFUND --> STATE
+    REFUND --> OUTBOX
+    CLI -->|"audit"| AUDIT
+    AUTH -->|"audit job"| QUEUE --> AUDIT
+    AUDIT --> DATA
+
+    classDef entry fill:#dbeafe,stroke:#2563eb,color:#172554;
+    classDef process fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e;
+    classDef storage fill:#dcfce7,stroke:#16a34a,color:#14532d;
+    class CLI,API,AUTH entry;
+    class CHAT,GUARD,GW,LLM,RAG,AGENT,MCP,TOOLS,REFUND,QUEUE,AUDIT process;
+    class POLICY,DATA,STATE,OUTBOX storage;
+```
+
 ## 1. Master System & File Flow (Entry → Security → Execution → Data → Traces)
 
 ```mermaid
