@@ -21,6 +21,7 @@ class HybridRetriever:
         self.embedder = embedder or EmbeddingClient()
         self.index_path = index_dir / "hybrid.faiss"
         self.meta_path = index_dir / "hybrid_chunks.json"
+        self.embedding_meta_path = index_dir / "hybrid_embedding.json"
         self._chunks: list[dict[str, Any]] = []
         self._faiss_index: faiss.IndexFlatIP | None = None
         self._bm25: BM25Index | None = None
@@ -37,6 +38,10 @@ class HybridRetriever:
 
         faiss.write_index(index, str(self.index_path))
         self.meta_path.write_text(json.dumps(ordered, indent=2), encoding="utf-8")
+        self.embedder.write_index_manifest(self.embedding_meta_path, dim)
+        self._chunks = []
+        self._faiss_index = None
+        self._bm25 = None
         self._load()
         return {"total_vectors": index.ntotal, "chunks_stored": len(ordered)}
 
@@ -44,13 +49,16 @@ class HybridRetriever:
         if not self._chunks and self.meta_path.exists() and self.index_path.exists():
             self._chunks = json.loads(self.meta_path.read_text(encoding="utf-8"))
             self._faiss_index = faiss.read_index(str(self.index_path))
+            self.embedder.validate_index(self.embedding_meta_path, self._faiss_index.d)
             self._bm25 = BM25Index([c["text"] for c in self._chunks])
 
     def dense_search(self, query: str, top_k: int = 20) -> list[dict[str, Any]]:
         self._load()
         if not self._chunks or self._faiss_index is None:
             return []
-        q_vec = self.embedder.embed_texts([query])
+        q_vec = self.embedder.embed_texts([query], input_type="query")
+        if q_vec.shape[1] != self._faiss_index.d:
+            raise ValueError("Embedding dimensions changed. Re-run desk ingest --mode hybrid.")
         scores, idxs = self._faiss_index.search(q_vec, min(top_k, len(self._chunks)))
         out: list[dict[str, Any]] = []
         for s, i in zip(scores[0], idxs[0]):
@@ -119,6 +127,10 @@ class HybridRetriever:
         candidates = self.rrf_search(rewritten, top_k=20)
         superseded_notes: list[str] = []
         if prefer_latest:
+            # Supersession is a corpus property, even if the new document missed top 20.
+            self._load()
+            superseded = {c["supersedes"] for c in self._chunks if c.get("supersedes")}
+            candidates = [h for h in candidates if h["source"] not in superseded]
             candidates, superseded_notes = self.filter_superseded(candidates)
         reranked = rerank_candidates(rewritten, candidates, top_k=top_k, client=client)
         top_sources = {h["source"] for h in reranked[:2]}

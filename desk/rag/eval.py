@@ -26,16 +26,17 @@ def _recall_and_mrr(
         expected_sources = {cid.split("#")[0] for cid in expected}
         hits = search_fn(item["query"])[:5]
         rr = 0.0
-        hit_found = False
+        found = set()
         for rank, h in enumerate(hits, start=1):
             cid = h["chunk_id"]
             src = h.get("source", cid.split("#")[0])
             matched = (cid in expected) or (match_source_fallback and src in expected_sources)
             if matched:
-                hit_found = True
-                rr = 1.0 / rank
-                break
-        recalls.append(1.0 if hit_found else 0.0)
+                found.add(src if match_source_fallback else cid)
+                if not rr:
+                    rr = 1.0 / rank
+        denominator = expected_sources if match_source_fallback else expected
+        recalls.append(len(found) / len(denominator) if denominator else 1.0)
         mrrs.append(rr)
     n = len(golden) or 1
     return round(sum(recalls) / n, 4), round(sum(mrrs) / n, 4)
