@@ -26,7 +26,7 @@ def enforce_privilege_separation(context_trust: str, tool_name: str) -> None:
 
 
 def enforce_egress_allowlist(recipient_or_url: str, allowed_domains: set[str] | None = None) -> None:
-    domains = allowed_domains or {
+    domains = allowed_domains if allowed_domains is not None else {
         "meridian.internal",
         "apexind.in",
         "crestlinemfg.com",
@@ -62,7 +62,7 @@ def verify_refund_destination(
         raise SecurityViolation(f"Refund blocked: unknown order '{order_id}'.")
     actual_customer = str(row[0]).strip().lower()
     dest_norm = destination_account.strip().lower()
-    if dest_norm != actual_customer and actual_customer not in dest_norm:
+    if dest_norm != actual_customer:
         raise SecurityViolation(
             f"Refund destination mismatch: order '{order_id}' belongs to '{row[0]}', not '{destination_account}'."
         )
