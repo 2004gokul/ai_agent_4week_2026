@@ -57,7 +57,7 @@ class TestCh09Memory(unittest.TestCase):
                 meter_unbounded.measure_step(step, unbounded_msgs, list(catalog.all_schemas.values()))
 
             # Step-1 instruction + MS-10422 still pinned at step 60
-            pinned_text = "\n".join(str(m["content"]) for m in messages if m["role"] == "system")
+            pinned_text = "\n".join(str(m["content"]) for m in messages)
             self.assertIn("REF-APEX-99", pinned_text)
             self.assertIn("MS-10422", pinned_text)
             self.assertGreater(state.compactions_performed, 5)

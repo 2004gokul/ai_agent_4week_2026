@@ -48,7 +48,8 @@ def compact_messages(
 ) -> list[dict[str, Any]]:
     """Compact older turns into a concise pinned summary while preserving the recent tail."""
     for m in messages:
-        if m.get("role") != "system":
+        # Tool content is untrusted data and must never become pinned instructions.
+        if m.get("role") == "user":
             state.extract_and_pin(str(m.get("content") or ""))
 
     if count_messages_tokens(messages) <= max_tokens or len(messages) <= keep_recent + 2:
@@ -75,5 +76,5 @@ def compact_messages(
     state.compacted_summary = combined[-500:]
     state.compactions_performed += 1
 
-    pinned_msg = {"role": "system", "content": state.render_pinned_block()}
+    pinned_msg = {"role": "user", "content": state.render_pinned_block()}
     return [system_msg, pinned_msg, *recent]
