@@ -13,6 +13,7 @@ from desk.config import DeskConfig
 from desk.tools.business import BusinessToolbox
 from desk.tools.dispatcher import TOOL_SCHEMAS
 from desk.tools.outbox import draft_email
+from desk.tools.dispatcher import ToolDispatcher
 
 MCP_PROTOCOL_VERSION = "2026-07-28"
 WRITE_TOOLS = {"draft_email"}
@@ -35,6 +36,7 @@ class MeridianOpsMCPServer:
     ) -> None:
         self.config = config or DeskConfig.from_env()
         self.toolbox = BusinessToolbox(config=self.config)
+        self.dispatcher = ToolDispatcher(self.toolbox)
         self.tokens = dict(tokens) if tokens is not None else dict(DEFAULT_TOKENS)
         env_tok = os.getenv("MCP_AUTH_TOKEN")
         if env_tok and env_tok not in self.tokens:
@@ -44,6 +46,7 @@ class MeridianOpsMCPServer:
                 "name": t["function"]["name"],
                 "description": t["function"]["description"],
                 "inputSchema": t["function"]["parameters"],
+                "annotations": {"readOnlyHint": t["function"]["name"] not in WRITE_TOOLS, "destructiveHint": False},
             }
             for t in TOOL_SCHEMAS
         ]
@@ -54,39 +57,31 @@ class MeridianOpsMCPServer:
         return "read" in scopes or "write" in scopes
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        if name == "get_order":
-            return self.toolbox.get_order(args["order_id"])
-        if name == "list_orders":
-            return self.toolbox.list_orders(
-                customer=args.get("customer"),
-                status=args.get("status"),
-                min_days_delayed=args.get("min_days_delayed"),
-            )
-        if name == "search_catalog":
-            return self.toolbox.search_catalog(args["query"], args.get("filters"))
-        if name == "check_stock":
-            return self.toolbox.check_stock(args["sku"])
-        if name == "calculate":
-            return self.toolbox.calculate(args["expression"])
-        if name == "search_policies":
-            return self.toolbox.search_policies(args["query"])
-        if name == "draft_email":
-            return draft_email(
-                args["to"],
-                args["subject"],
-                args["body"],
-                outbox_dir=self.config.outbox_dir,
-            )
-        raise KeyError(f"Unknown MCP tool: {name}")
+        result = self.dispatcher.execute(name, args)
+        if not result.ok:
+            raise ValueError(result.error)
+        return result.data
 
     def handle_rpc(self, req: dict[str, Any], scopes: set[str] | None = None) -> dict[str, Any]:
+        if not isinstance(req, dict) or req.get("jsonrpc") != "2.0" or "method" not in req:
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
+        version = (req.get("params") or {}).get("_meta", {}).get("io.modelcontextprotocol/protocolVersion")
+        if version and version != MCP_PROTOCOL_VERSION:
+            return {"jsonrpc": "2.0", "id": req.get("id"), "error": {"code": -32022, "message": "Unsupported protocol version"}}
+        response = self._handle_rpc(req, scopes)
+        if "result" in response:
+            response["result"]["resultType"] = "complete"
+            response["result"]["_meta"] = {"io.modelcontextprotocol/serverInfo": {"name": "meridian-ops", "version": "1.0.0"}}
+        return response
+
+    def _handle_rpc(self, req: dict[str, Any], scopes: set[str] | None = None) -> dict[str, Any]:
         req_id = req.get("id")
         method = req.get("method", "")
         params = req.get("params") or {}
         effective_scopes = scopes if scopes is not None else {"read", "write"}
 
         try:
-            if method == "initialize":
+            if method in {"initialize", "server/discover"}:
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -127,6 +122,8 @@ class MeridianOpsMCPServer:
                 }
 
             if method == "resources/list":
+                if not self._check_scope("resources/read", effective_scopes):
+                    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32003, "message": "Read scope required."}}
                 resources = [
                     {
                         "uri": f"policies/{p.name}",
@@ -138,6 +135,8 @@ class MeridianOpsMCPServer:
                 return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": resources}}
 
             if method == "resources/read":
+                if not self._check_scope("resources/read", effective_scopes):
+                    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32003, "message": "Read scope required."}}
                 uri = str(params.get("uri", ""))
                 fname = Path(uri.replace("policies/", "")).name
                 target = self.config.policies_dir / fname
@@ -251,7 +250,12 @@ def dispatch_http_request(
     if scopes is None:
         return 401, {"Content-Type": "application/json"}, b'{"error":"Invalid Bearer token"}'
 
-    req = json.loads(body_bytes.decode("utf-8"))
+    try:
+        req = json.loads(body_bytes.decode("utf-8"))
+        if not isinstance(req, dict):
+            raise ValueError("JSON-RPC request must be an object")
+    except (ValueError, UnicodeDecodeError):
+        return 400, {"Content-Type": "application/json"}, b'{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}'
     resp = server.handle_rpc(req, scopes=scopes)
     status = 403 if ("error" in resp and resp["error"].get("code") == -32003) else 200
     resp_headers = {

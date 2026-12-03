@@ -131,7 +131,7 @@ class TestCh08MCP(unittest.TestCase):
                 )
                 ok_write = write_client.execute(
                     "draft_email",
-                    {"to": "a@b.com", "subject": "Allowed", "body": "Authorized write body"},
+                    {"to": "accounts@apexind.in", "subject": "Update MS-10422", "body": "Status update for order MS-10422."},
                 )
                 self.assertTrue(ok_write.ok)
                 self.assertEqual(MCP_PROTOCOL_VERSION, "2026-07-28")

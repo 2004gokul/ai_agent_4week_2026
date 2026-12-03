@@ -33,13 +33,12 @@ class _StdioTransport:
                 encoding="utf-8",
                 cwd=str(self.cwd) if self.cwd else None,
             )
-            self.request("initialize", {"protocolVersion": MCP_PROTOCOL_VERSION})
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self._ensure_started()
         assert self._proc and self._proc.stdin and self._proc.stdout
         self._next_id += 1
-        req = {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params or {}}
+        req = {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": {**(params or {}), "_meta": {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION, "io.modelcontextprotocol/clientInfo": {"name": "meridian-desk", "version": "1.0.0"}}}}
         self._proc.stdin.write(json.dumps(req) + "\n")
         self._proc.stdin.flush()
         line = self._proc.stdout.readline()
@@ -71,7 +70,7 @@ class _StreamableHttpTransport:
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self._next_id += 1
-        req = {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params or {}}
+        req = {"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": {**(params or {}), "_meta": {"io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION, "io.modelcontextprotocol/clientInfo": {"name": "meridian-desk", "version": "1.0.0"}}}}
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -125,8 +124,16 @@ class MCPRegistryClient:
                 tr = _StdioTransport(cmd)
             self._transports[name] = tr
             resp = tr.request("tools/list")
-            for t in resp.get("result", {}).get("tools", []):
+            if "error" in resp:
+                raise RuntimeError(f"MCP discovery failed for {name}: {resp['error']['message']}")
+            discovered = resp.get("result", {}).get("tools", [])
+            if cfg.get("manifest_sha256"):
+                from desk.security.policy_checks import verify_mcp_pinned_hash
+                verify_mcp_pinned_hash(discovered, cfg["manifest_sha256"])
+            for t in discovered:
                 tname = t["name"]
+                if tname in self._tool_to_server:
+                    raise ValueError(f"Ambiguous MCP tool name: {tname}")
                 self._tool_to_server[tname] = name
                 self._tool_schemas.append(
                     {
@@ -151,8 +158,11 @@ class MCPRegistryClient:
         server_name = self._tool_to_server.get(tool_name)
         if server_name is None:
             return ToolResult(ok=False, tool_name=tool_name, error=f"Tool '{tool_name}' not found on any MCP server.")
-        args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments)
-        resp = self._transports[server_name].request("tools/call", {"name": tool_name, "arguments": args})
+        try:
+            args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments)
+            resp = self._transports[server_name].request("tools/call", {"name": tool_name, "arguments": args})
+        except Exception as exc:
+            return ToolResult(ok=False, tool_name=tool_name, error=f"MCP tool failure: {type(exc).__name__}: {exc}")
         if "error" in resp:
             return ToolResult(ok=False, tool_name=tool_name, error=resp["error"]["message"])
         res = resp.get("result", {})

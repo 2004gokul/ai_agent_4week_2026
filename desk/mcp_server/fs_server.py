@@ -18,6 +18,14 @@ class FilesystemMCPServer:
         target = (self.root / rel).resolve()
         if target != self.root and self.root not in target.parents:
             raise PermissionError(f"Path escapes workspace root: {rel}")
+        sensitive = {".env", ".git", ".aws", ".codex", ".ssh", ".agents"}
+        parts = target.relative_to(self.root).parts
+        if any(part.lower() in sensitive or part.lower().startswith(".env.") or part.lower().endswith((".pem", ".key", ".pfx")) for part in parts):
+            raise PermissionError("Credential and configuration paths are not available to agents.")
+        if target == self.root:
+            raise PermissionError("Filesystem tools require a data or skill subdirectory.")
+        if parts and parts[0] not in {"data", "skills"}:
+            raise PermissionError("Only data/ and skills/ may be read by filesystem tools.")
         return target
 
     def handle_rpc(self, req: dict[str, Any]) -> dict[str, Any]:
