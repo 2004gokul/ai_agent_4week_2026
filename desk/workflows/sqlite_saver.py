@@ -14,7 +14,7 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from desk.db import open_sqlite
+from desk.state import open_state as open_sqlite
 
 
 class SQLiteCheckpointSaver(BaseCheckpointSaver):
@@ -75,7 +75,7 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
             else:
                 row = conn.execute(
                     "SELECT checkpoint_id, parent_checkpoint_id, type, checkpoint, meta_type, metadata FROM lg_checkpoints "
-                    "WHERE thread_id=? AND checkpoint_ns=? ORDER BY rowid DESC LIMIT 1",
+                    "WHERE thread_id=? AND checkpoint_ns=? ORDER BY checkpoint_id DESC LIMIT 1",
                     (thread_id, ns),
                 ).fetchone()
             if row is None:
@@ -136,9 +136,12 @@ class SQLiteCheckpointSaver(BaseCheckpointSaver):
         with open_sqlite(self.db_path, check_same_thread=False) as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO lg_checkpoints
+                INSERT INTO lg_checkpoints
                 (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, meta_type, metadata)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id, checkpoint_ns, checkpoint_id) DO UPDATE SET
+                    checkpoint=excluded.checkpoint, metadata=excluded.metadata,
+                    type=excluded.type, meta_type=excluded.meta_type
                 """,
                 (thread_id, ns, chk_id, parent_id, typ, chk_bytes, meta_type, meta_bytes),
             )

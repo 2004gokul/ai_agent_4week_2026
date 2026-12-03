@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -11,9 +12,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from desk.config import DeskConfig
-from desk.db import load_catalog_prices, open_sqlite
+from desk.db import load_catalog_prices
+from desk.state import open_state as open_sqlite
 from desk.tools.business import BusinessToolbox
 from desk.tools.outbox import draft_email
+from desk.tools.outreach import verify_outreach
 from desk.workflows.sqlite_saver import SQLiteCheckpointSaver
 
 
@@ -67,16 +70,13 @@ class IdempotencyLedger:
 
     def record_payout_once(self, key: str, refund_id: str, order_id: str, amount: float) -> bool:
         with open_sqlite(self.db_path) as conn:
-            cur = conn.execute("SELECT 1 FROM refund_ledger WHERE idempotency_key = ?", (key,)).fetchone()
-            if cur is not None:
-                return False
-            conn.execute(
-                "INSERT INTO refund_ledger (idempotency_key, refund_id, order_id, amount, status, created_at) "
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO refund_ledger (idempotency_key, refund_id, order_id, amount, status, created_at) "
                 "VALUES (?, ?, ?, ?, 'executed', datetime('now'))",
                 (key, refund_id, order_id, amount),
             )
             conn.commit()
-            return True
+            return cur.rowcount == 1
 
     def count_payouts(self, key: str) -> int:
         with open_sqlite(self.db_path) as conn:
@@ -91,7 +91,7 @@ def _retry_step(fn, max_retries: int = 2):
         except Exception:
             if attempt == max_retries:
                 raise
-            time.sleep(0.01)
+            time.sleep(0.01 * (2 ** attempt))
 
 
 class RefundWorkflowRunner:
@@ -141,7 +141,7 @@ class RefundWorkflowRunner:
             def _fraud_check() -> tuple[bool, str]:
                 if not state.get("order_exists"):
                     return False, "Order does not exist in orders.db."
-                if state["requested_amount"] > state.get("order_total", 0.0) * 1.1:
+                if state["requested_amount"] > state.get("order_total", 0.0):
                     return False, "Requested refund exceeds billed order total."
                 return True, "No duplicate or anomalous refund pattern detected."
 
@@ -150,7 +150,11 @@ class RefundWorkflowRunner:
                 amt = float(state["requested_amount"])
                 if amt > 10_000.0:
                     return False, f"Amount ₹{amt:,.2f} exceeds ₹10,000 self-service limit (returns_2026.md)."
-                return True, f"Verified against {hits[0]['source']} ({hits[0]['effective_date']})."
+                current = [h for h in hits if h["source"].startswith("returns_")]
+                if not current:
+                    return False, "No return policy retrieved; manual review required."
+                latest = max(current, key=lambda h: h["effective_date"])
+                return True, f"Verified against {latest['source']} ({latest['effective_date']})."
 
             with ThreadPoolExecutor(max_workers=2) as pool:
                 f_fut = pool.submit(_fraud_check)
@@ -195,6 +199,9 @@ class RefundWorkflowRunner:
             )
             action = str(decision.get("action", "reject")).lower()
             new_amt = float(decision.get("amount", state["requested_amount"]))
+            if not math.isfinite(new_amt) or new_amt <= 0 or new_amt > min(10_000.0, state.get("order_total", 0.0)):
+                return {"approval_status": "rejected", "approved_amount": 0.0,
+                        "manager_note": "Approved amount violates refund limits or order total.", "timeline": tl}
             if action == "edit":
                 if new_amt > 10_000.0 or new_amt <= 0:
                     return {
@@ -232,6 +239,11 @@ class RefundWorkflowRunner:
             tl = list(state.get("timeline") or [])
             tl.append("5.execute_payout")
             amt = float(state.get("approved_amount", state["requested_amount"]))
+            if not math.isfinite(amt) or not 0 < amt <= min(10_000.0, state["order_total"]):
+                raise ValueError("Invalid payout amount.")
+            if amt > 5_000 and state.get("approval_status") not in {"approved", "edited"}:
+                raise PermissionError("Asynchronous manager approval required.")
+            amt = self.toolbox.calculate(str(amt))["result"]
             key = state["idempotency_key"]
             executed_now = self.ledger.record_payout_once(key, state["refund_id"], state["order_id"], amt)
             return {"payout_executed": executed_now or self.ledger.count_payouts(key) == 1, "timeline": tl}
@@ -268,6 +280,10 @@ class RefundWorkflowRunner:
                     "Regards,\nMeridian Desk Operations"
                 )
                 passed = True
+            # No customer draft is produced for an unknown order or missing policy evidence.
+            if not state.get("order_exists"):
+                return {"email_body": "Manual review: unknown order; refund declined.", "critique_passed": False, "timeline": tl}
+            verify_outreach(self.toolbox, state.get("customer_email", "accounts@meridian.internal"), subject, body)
             saved = draft_email(
                 state.get("customer_email", "customer@example.com"),
                 subject,
@@ -320,10 +336,18 @@ class RefundWorkflowRunner:
         order_id: str,
         requested_amount: float,
         *,
-        customer_email: str = "accounts@customer.com",
+        customer_email: str = "accounts@meridian.internal",
         reason: str = "Return request",
     ) -> dict[str, Any]:
+        if not math.isfinite(float(requested_amount)) or requested_amount <= 0:
+            raise ValueError("Refund amount must be finite and positive.")
         cfg = {"configurable": {"thread_id": refund_id}}
+        existing = self.graph.get_state(cfg)
+        if existing.values:
+            old = existing.values
+            if old.get("order_id") != order_id or old.get("requested_amount") != float(requested_amount):
+                raise ValueError("Refund ID already exists with different request parameters.")
+            return {"paused": bool(existing.next), "next": list(existing.next), "state": old}
         initial: RefundState = {
             "refund_id": refund_id,
             "order_id": order_id,
@@ -349,6 +373,17 @@ class RefundWorkflowRunner:
     ) -> dict[str, Any]:
         """Async HITL webhook / CLI resume handler for approve, reject, or edit-amount."""
         cfg = {"configurable": {"thread_id": refund_id}}
+        if action not in {"approve", "reject", "edit"}:
+            raise ValueError("Unknown approval action.")
+        if action == "edit" and amount is None:
+            raise ValueError("Editing requires an amount.")
+        if amount is not None and (not math.isfinite(float(amount)) or float(amount) <= 0 or float(amount) > 10_000):
+            raise ValueError("Approval amount must be finite and within self-service limits.")
+        snap = self.graph.get_state(cfg)
+        if not snap.values:
+            raise KeyError("Unknown refund ID.")
+        if not snap.next:
+            return {"paused": False, "state": snap.values}
         payload: dict[str, Any] = {"action": action, "note": note}
         if amount is not None:
             payload["amount"] = float(amount)
