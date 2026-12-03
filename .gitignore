@@ -25,3 +25,4 @@ needs_review/
 .index/
 tmp/
 logs/
+.aiagent/
