@@ -83,7 +83,7 @@ class TestCh03Structured(unittest.TestCase):
         self.assertEqual(payload["total"], 30)
         self.assertEqual(payload["validated"] + payload["needs_review"], 30)
         self.assertGreaterEqual(payload["accuracy"]["overall_accuracy"], 0.85)
-        self.assertGreater(payload["sku_audit"]["hallucinated_count"], 0)
+        self.assertEqual(payload["sku_audit"]["hallucinated_count"], 0)
 
 
 if __name__ == "__main__":

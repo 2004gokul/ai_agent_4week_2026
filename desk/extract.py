@@ -15,11 +15,54 @@ from desk.config import DeskConfig
 from desk.llm import LLMClient
 from desk.schemas import OrderRequest
 
+_CUSTOMER_BY_DOMAIN: dict[str, str] = {
+    "apexind": "Apex Industries",
+    "crestlinemfg": "Crestline Manufacturing",
+    "bharatheavy": "Bharat Heavy Works",
+    "deccanpetro": "Deccan Petrochem",
+    "evergreenps": "Evergreen Process Systems",
+    "falconinfra": "Falcon Infrastructure",
+    "globalmarine": "Global Marine Engineering",
+    "horizonsteel": "Horizon Steel & Alloys",
+    "indusworks": "Indus Waterworks",
+    "jupiterprecision": "Jupiter Precision Tools",
+    "kaveritextiles": "Kaveri Textile Mills",
+    "lumenpower": "Lumen Power Corp",
+    "metrorail": "Metro Rail Maintenance",
+    "narmadarefinery": "Narmada Refineries",
+    "orionauto": "Orion Automation",
+    "pacificvp": "Pacific Valve & Pipe",
+    "quantumpharma": "Quantum Pharma Plant",
+    "reliancefab": "Reliance Fabrication",
+    "suryapaper": "Surya Paper Mills",
+    "titanops": "Titan Quarry Ops",
+}
+
 EXTRACTION_SYSTEM_PROMPT = (
     "Extract customer operations data from the email into the required JSON schema. "
+    "For `customer`, always return the customer company name (never the raw email address); "
+    "match the sender domain or email text against the known Meridian customer accounts when applicable. "
     "Handle multi-intent emails by populating both primary `intent` and `secondary_intents`. "
     "Use plain text in `sku_or_desc` if no SKU is explicitly stated."
 )
+
+
+def _known_customers_hint(db_path: Path) -> str:
+    """Return known Meridian customer account names from orders.db (or domain map fallback)."""
+    names: list[str] = []
+    if db_path.exists():
+        import sqlite3
+        from desk.db import open_sqlite
+
+        try:
+            with open_sqlite(db_path) as conn:
+                rows = conn.execute("SELECT DISTINCT customer FROM orders ORDER BY customer").fetchall()
+            names = [str(r[0]) for r in rows if r and r[0]]
+        except sqlite3.Error:
+            names = []
+    if not names:
+        names = sorted(set(_CUSTOMER_BY_DOMAIN.values()))
+    return ", ".join(names)
 
 
 def _offline_extract_json(email_text: str, repair_error: str | None = None) -> str:
@@ -29,29 +72,7 @@ def _offline_extract_json(email_text: str, repair_error: str | None = None) -> s
     from_match = re.search(r"From:\s*([^\n]+)", email_text, re.IGNORECASE)
     sender = from_match.group(1).strip() if from_match else "unknown@customer.com"
     domain = sender.split("@")[-1].split(".")[0] if "@" in sender else "Unknown"
-    customer_map = {
-        "apexind": "Apex Industries",
-        "crestlinemfg": "Crestline Manufacturing",
-        "bharatheavy": "Bharat Heavy Works",
-        "deccanpetro": "Deccan Petrochem",
-        "evergreenps": "Evergreen Process Systems",
-        "falconinfra": "Falcon Infrastructure",
-        "globalmarine": "Global Marine Engineering",
-        "horizonsteel": "Horizon Steel & Alloys",
-        "indusworks": "Indus Waterworks",
-        "jupiterprecision": "Jupiter Precision Tools",
-        "kaveritextiles": "Kaveri Textile Mills",
-        "lumenpower": "Lumen Power Corp",
-        "metrorail": "Metro Rail Maintenance",
-        "narmadarefinery": "Narmada Refineries",
-        "orionauto": "Orion Automation",
-        "pacificvp": "Pacific Valve & Pipe",
-        "quantumpharma": "Quantum Pharma Plant",
-        "reliancefab": "Reliance Fabrication",
-        "suryapaper": "Surya Paper Mills",
-        "titanops": "Titan Quarry Ops",
-    }
-    customer = customer_map.get(domain.lower(), domain.title())
+    customer = _CUSTOMER_BY_DOMAIN.get(domain.lower(), domain.title())
 
     intents: list[str] = []
     if any(w in low for w in ("damaged", "late", "unacceptable", "overcharge", "mismatch", "crushed", "off out of the box", "complaint")):
@@ -91,9 +112,9 @@ def _offline_extract_json(email_text: str, repair_error: str | None = None) -> s
         unit = "pails" if "pail" in m.group(0) else "pcs"
         items.append({"sku_or_desc": desc, "qty": qty, "unit": unit})
 
-    # Simulate ungrounded SKU hallucination when asked directly without catalog
+    # Preserve descriptions when an identifier was not supplied.
     if not items and "brass" in low:
-        items.append({"sku_or_desc": "MS-VLV-9999", "qty": 1, "unit": "pcs"})
+        items.append({"sku_or_desc": "brass valve", "qty": 1, "unit": "pcs"})
 
     # Simulate intentional malformed output on first attempt if email_17 without repair
     if "qp-44" in low and repair_error is None:
@@ -119,7 +140,8 @@ def extract_order_request(
     max_repairs: int = 2,
 ) -> tuple[OrderRequest | None, list[str], int]:
     """Extract an OrderRequest via JSON Schema mode with up to `max_repairs` re-prompts."""
-    schema = OrderRequest.model_json_schema()
+    from openai.lib._pydantic import to_strict_json_schema
+    schema = to_strict_json_schema(OrderRequest)
     response_format = {
         "type": "json_schema",
         "json_schema": {
@@ -128,8 +150,9 @@ def extract_order_request(
             "schema": schema,
         },
     }
+    system_prompt = f"{EXTRACTION_SYSTEM_PROMPT}\nKnown Meridian customer accounts: {_known_customers_hint(client.config.db_path)}"
     messages: list[dict[str, str]] = [
-        {"role": "system", "content": EXTRACTION_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": email_text},
     ]
 
@@ -146,8 +169,13 @@ def extract_order_request(
         try:
             data = json.loads(raw_json)
             parsed = OrderRequest.model_validate(data)
+            from desk.tools.business import BusinessToolbox
+            toolbox = BusinessToolbox(config=client.config)
+            for item in parsed.line_items:
+                for sku in re.findall(r"\bMS-[A-Z]{3}-\d{4}\b", item.sku_or_desc):
+                    toolbox.check_stock(sku)
             return parsed, errors, attempts
-        except (json.JSONDecodeError, ValidationError) as exc:
+        except (json.JSONDecodeError, ValidationError, KeyError) as exc:
             err_msg = str(exc)
             errors.append(err_msg)
             if attempt < max_repairs:
