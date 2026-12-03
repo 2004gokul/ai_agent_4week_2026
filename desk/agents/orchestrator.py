@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import time
+import os
+import json
+import hashlib
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -13,6 +17,7 @@ from desk.agents.workers import PolicyAuditor, PricingAuditor, Summariser
 from desk.config import DeskConfig
 from desk.schemas import SubagentReport
 from desk.tools.business import BusinessToolbox
+from desk.evals.tracing import trace_operation
 
 
 class LeadOrchestrator:
@@ -29,6 +34,8 @@ class LeadOrchestrator:
         simulated_worker_io_ms: float = 0.0,
     ) -> None:
         self.config = config or DeskConfig.from_env()
+        if batch_size < 1 or max_workers < 1:
+            raise ValueError("Batch size and worker count must be positive.")
         self.blackboard = Blackboard(blackboard_dir or (self.config.data_dir.parent / "tmp" / "blackboard"))
         self.batch_size = batch_size
         self.max_workers = max_workers
@@ -38,6 +45,7 @@ class LeadOrchestrator:
         self.simulated_worker_io_ms = simulated_worker_io_ms
         self.toolbox = BusinessToolbox(config=self.config)
 
+    @trace_operation("gen_ai.invoke_agent")
     def _run_with_retry(self, fn, *args) -> SubagentReport:
         last_exc: Exception | None = None
         for _ in range(self.max_retries + 1):
@@ -45,7 +53,8 @@ class LeadOrchestrator:
                 return fn(*args)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
-        raise RuntimeError(f"Worker failed after retries: {last_exc}")
+        return SubagentReport(agent_name=getattr(getattr(fn, "__self__", None), "name", "worker"),
+                              batch_id=args[0], status="failed", notes=f"Retries exhausted: {type(last_exc).__name__}")
 
     def run_full_audit(self) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -61,18 +70,44 @@ class LeadOrchestrator:
             simulated_io_ms=self.simulated_worker_io_ms,
         )
         policy_auditor = PolicyAuditor(simulated_io_ms=self.simulated_worker_io_ms)
+        if os.getenv("DESK_A2A_URL"):
+            from desk.agents.a2a import PricingAuditorA2AClient
+            pricing_auditor = PricingAuditorA2AClient(os.environ["DESK_A2A_URL"], token=os.getenv("DESK_A2A_TOKEN"), timeout=self.per_worker_timeout_s)
 
         pricing_reports: list[SubagentReport] = []
         policy_reports: list[SubagentReport] = []
 
-        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-            p_futs = {pool.submit(self._run_with_retry, pricing_auditor.run, bid, b): bid for bid, b in batches}
-            pol_futs = {pool.submit(self._run_with_retry, policy_auditor.run, bid, b): bid for bid, b in batches}
+        def durable_batch(worker, bid, batch):
+            fingerprint = hashlib.sha256(json.dumps([batch, self.price_tolerance, self.config.catalog_path.read_text(encoding="utf-8")], sort_keys=True).encode()).hexdigest()[:20]
+            key = f"{worker.__class__.__name__}_{bid}_{fingerprint}"
+            try:
+                return SubagentReport.model_validate(self.blackboard.read_artifact(key))
+            except FileNotFoundError:
+                pass
+            report = self._run_with_retry(worker.run, bid, batch)
+            if report.status == "ok":
+                self.blackboard.write_artifact(key, report.model_dump())
+            return report
+
+        pool = ThreadPoolExecutor(max_workers=self.max_workers)
+        try:
+            p_futs = {pool.submit(contextvars.copy_context().run, durable_batch, pricing_auditor, bid, b): bid for bid, b in batches}
+            pol_futs = {pool.submit(contextvars.copy_context().run, durable_batch, policy_auditor, bid, b): bid for bid, b in batches}
 
             for fut in p_futs:
-                pricing_reports.append(fut.result(timeout=self.per_worker_timeout_s))
+                try:
+                    pricing_reports.append(fut.result(timeout=self.per_worker_timeout_s))
+                except TimeoutError:
+                    fut.cancel()
+                    pricing_reports.append(SubagentReport(agent_name="PricingAuditor", batch_id=p_futs[fut], status="failed", notes="Worker timeout."))
             for fut in pol_futs:
-                policy_reports.append(fut.result(timeout=self.per_worker_timeout_s))
+                try:
+                    policy_reports.append(fut.result(timeout=self.per_worker_timeout_s))
+                except TimeoutError:
+                    fut.cancel()
+                    policy_reports.append(SubagentReport(agent_name="PolicyAuditor", batch_id=pol_futs[fut], status="failed", notes="Worker timeout."))
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         raw_pricing = [f for rep in pricing_reports for f in rep.findings]
         raw_policy = [f for rep in policy_reports for f in rep.findings]
@@ -98,6 +133,10 @@ class LeadOrchestrator:
 
         return {
             "orders_audited": len(orders),
+            "status": "partial" if any(r.status != "ok" for r in pricing_reports + policy_reports) else "completed",
+            "failed_batches": [r.model_dump() for r in pricing_reports + policy_reports if r.status != "ok"],
+            "customer_summary": summary_report.findings,
+            "token_accounting_mode": "deterministic_worker_estimates",
             "batches": len(batches),
             "pricing_mismatches_count": len(verifier_report.findings),
             "pricing_mismatches": verifier_report.findings,

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import uuid
+import httpx
 from typing import Any
 
 from desk.agents.workers import PricingAuditor
 from desk.config import DeskConfig
+from desk.schemas import SubagentReport
 
 
 class PricingAuditorA2AService:
@@ -24,6 +26,9 @@ class PricingAuditorA2AService:
             "description": "Meridian Desk specialized subagent auditing order line prices against catalog.csv.",
             "url": f"{base_url}/a2a",
             "version": "1.0.0",
+            "protocolVersion": "0.3.0",
+            "defaultInputModes": ["application/json"],
+            "defaultOutputModes": ["application/json"],
             "capabilities": {"streaming": False, "pushNotifications": False},
             "skills": [
                 {
@@ -36,7 +41,7 @@ class PricingAuditorA2AService:
         }
 
     def dispatch_http(self, method: str, path: str, body: bytes = b"") -> tuple[int, dict[str, str], bytes]:
-        if method == "GET" and path == "/.well-known/agent.json":
+        if method == "GET" and path in {"/.well-known/agent.json", "/.well-known/agent-card.json"}:
             return (
                 200,
                 {"Content-Type": "application/json"},
@@ -48,14 +53,21 @@ class PricingAuditorA2AService:
             rpc_method = req.get("method", "")
             params = req.get("params") or {}
 
-            if rpc_method == "tasks/send":
+            if rpc_method in {"tasks/send", "message/send"}:
                 task_id = params.get("id") or f"task-{uuid.uuid4().hex[:8]}"
-                orders = params.get("orders") or []
+                data = params
+                if rpc_method == "message/send":
+                    parts = params.get("message", {}).get("parts", [])
+                    data = next((p["data"] for p in parts if p.get("kind") == "data"), {})
+                    task_id = data.get("batch_id", task_id)
+                orders = data.get("orders") or []
                 report = self.auditor.run(task_id, orders)
                 task_obj = {
                     "id": task_id,
+                    "kind": "task",
+                    "contextId": task_id,
                     "status": {"state": "completed"},
-                    "artifacts": [{"name": "SubagentReport", "parts": [{"type": "data", "data": report.model_dump()}]}],
+                    "artifacts": [{"artifactId": task_id, "name": "SubagentReport", "parts": [{"kind": "data", "type": "data", "data": report.model_dump()}]}],
                 }
                 self._tasks[task_id] = task_obj
                 return (
@@ -85,3 +97,32 @@ class PricingAuditorA2AService:
             )
 
         return 404, {}, b""
+
+
+class PricingAuditorA2AClient:
+    """Discover and call a separately hosted pricing auditor over A2A JSON-RPC."""
+    def __init__(self, url, *, token=None, http_client=None, timeout=30):
+        self.url = url.rstrip("/")
+        self.http = http_client or httpx.Client(timeout=timeout)
+        self.owns_http = http_client is None
+        self.headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    def run(self, batch_id, orders):
+        card_response = self.http.get(self.url + "/.well-known/agent-card.json", headers=self.headers)
+        card_response.raise_for_status()
+        card = card_response.json()
+        if not any(s["id"] == "audit-order-pricing" for s in card.get("skills", [])):
+            raise ValueError("Remote A2A agent lacks pricing skill.")
+        response = self.http.post(self.url + "/a2a", headers=self.headers, json={
+            "jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "message/send",
+            "params": {"message": {"kind": "message", "role": "user", "messageId": uuid.uuid4().hex,
+                       "parts": [{"kind": "data", "data": {"batch_id": batch_id, "orders": orders}}]}}})
+        response.raise_for_status()
+        result = response.json()
+        if "error" in result:
+            raise RuntimeError(result["error"]["message"])
+        return SubagentReport.model_validate(result["result"]["artifacts"][0]["parts"][0]["data"])
+
+    def close(self):
+        if self.owns_http:
+            self.http.close()
