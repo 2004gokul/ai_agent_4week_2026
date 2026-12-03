@@ -12,6 +12,8 @@ from desk.llm import LLMClient
 from desk.schemas import ToolResult
 from desk.tools.business import BusinessToolbox
 from desk.tools.outbox import draft_email
+from desk.tools.outreach import verify_outreach
+from desk.evals.tracing import trace_operation
 
 
 class GetOrderArgs(BaseModel):
@@ -144,6 +146,7 @@ class ToolDispatcher:
             ),
         }
 
+    @trace_operation("gen_ai.execute_tool")
     def execute(self, tool_name: str, raw_args: str | dict[str, Any]) -> ToolResult:
         try:
             args_dict = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
@@ -161,6 +164,8 @@ class ToolDispatcher:
 
         try:
             validated = validator.model_validate(args_dict)
+            if tool_name == "draft_email":
+                verify_outreach(self.toolbox, validated.to, validated.subject, validated.body)
             data = handler(validated)
             res = ToolResult(ok=True, tool_name=tool_name, data=data)
         except (ValidationError, KeyError, ValueError, Exception) as exc:  # noqa: BLE001

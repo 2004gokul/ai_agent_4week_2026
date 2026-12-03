@@ -159,6 +159,7 @@ def run_agent_loop(
     timeout_seconds: float = 30.0,
     max_duplicate_calls: int = 2,
     on_trace: Callable[[AgentStep], None] | None = None,
+    runtime: Any | None = None,
 ) -> AgentRunResult:
     """Raw while ReAct loop with zero hardcoded business tools (configured via ToolExecutor / MCP)."""
     active_schemas = list(getattr(dispatcher, "tool_schemas", []))
@@ -172,8 +173,45 @@ def run_agent_loop(
     trace: list[AgentStep] = []
     seen_calls: dict[str, int] = {}
     offline_planner = _OfflineReactPlanner(goal) if client._client is None else None
+    if runtime is not None:
+        dispatcher = runtime
+        messages[0]["content"] += "\n" + runtime.system_instructions
+        active_schemas = runtime.tool_schemas
 
     step = 0
+    if runtime is not None and runtime.resume_state:
+        saved = runtime.resume_state
+        messages = saved["messages"]
+        step = saved["step"]
+        total_tokens = saved["total_tokens"]
+        total_cost = saved["total_cost"]
+        seen_calls = saved.get("seen_calls", {})
+        trace = [AgentStep(**t) for t in saved.get("trace", [])]
+        runtime.trace = saved.get("runtime_trace", [])
+        runtime.catalog.active_names.update(saved.get("active_names", []))
+        if offline_planner is not None:
+            offline_planner.__dict__.update(saved.get("planner", {}))
+
+    def checkpoint():
+        if runtime is not None:
+            from dataclasses import asdict
+            runtime.checkpoint({"messages": messages, "step": step, "total_tokens": total_tokens,
+                                "total_cost": total_cost, "seen_calls": seen_calls,
+                                "trace": [asdict(t) for t in trace], "runtime_trace": runtime.trace,
+                                "active_names": sorted(runtime.catalog.active_names),
+                                "planner": offline_planner.__dict__ if offline_planner else {}})
+
+    # A crash can occur between dispatching a batch and recording all its results.
+    # Re-run only missing results. Writes use deterministic idempotency keys.
+    if runtime is not None and runtime.resume_state:
+        latest = next((i for i in range(len(messages)-1, -1, -1) if messages[i].get("tool_calls")), None)
+        if latest is not None:
+            returned = {m.get("tool_call_id") for m in messages[latest+1:] if m.get("role") == "tool"}
+            for tc in messages[latest]["tool_calls"]:
+                if tc["id"] not in returned:
+                    result = dispatcher.execute(tc["function"]["name"], tc["function"]["arguments"])
+                    messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result.model_dump_json()})
+                    checkpoint()
     while True:
         elapsed = time.monotonic() - start
         if step >= max_steps:
@@ -208,6 +246,10 @@ def run_agent_loop(
             )
 
         step += 1
+        if runtime is not None and offline_planner is None:
+            messages = runtime.prepare(messages, step)
+            active_schemas = runtime.tool_schemas
+        checkpoint()
         if offline_planner is not None:
             decision = offline_planner.next_step(messages)
             step_tokens = count_messages_tokens(messages, client.config.model) + 25
@@ -216,7 +258,8 @@ def run_agent_loop(
             tool_calls = decision.get("tool_calls") or []
             final_text = decision.get("content")
         else:
-            res = client.complete(messages, tools=active_schemas, temperature=0.0)
+            res = client.complete(messages, tools=active_schemas, temperature=0.0,
+                                  timeout=max(0.1, timeout_seconds - elapsed))
             total_tokens += res.usage.input_tokens + res.usage.output_tokens
             total_cost = round(total_cost + res.usage.estimated_cost_usd, 8)
             raw_msg = res.raw.choices[0].message
@@ -225,13 +268,18 @@ def run_agent_loop(
                 {
                     "id": tc.id,
                     "name": tc.function.name,
-                    "arguments": json.loads(tc.function.arguments or "{}"),
+                    "arguments": tc.function.arguments or "{}",
                 }
                 for tc in raw_tcs
             ]
             final_text = res.text if not tool_calls else None
 
         if not tool_calls:
+            if runtime is not None:
+                valid, reason = runtime.verify(str(final_text or ""))
+                if not valid:
+                    final_text = "Verification failed: " + reason
+                runtime.finish(str(final_text or ""), "completed" if valid else "verification_failed")
             st = AgentStep(
                 step=step,
                 action="final_answer",
@@ -244,7 +292,7 @@ def run_agent_loop(
                 on_trace(st)
             return AgentRunResult(
                 answer=str(final_text or ""),
-                stop_reason="completed",
+                stop_reason="completed" if runtime is None or valid else "verification_failed",
                 steps=step,
                 total_tokens=total_tokens,
                 total_cost_usd=total_cost,
@@ -260,12 +308,13 @@ def run_agent_loop(
                     {
                         "id": tc["id"],
                         "type": "function",
-                        "function": {"name": tc["name"], "arguments": json.dumps(tc["arguments"], sort_keys=True)},
+                        "function": {"name": tc["name"], "arguments": tc["arguments"] if isinstance(tc["arguments"], str) else json.dumps(tc["arguments"], sort_keys=True)},
                     }
                     for tc in tool_calls
                 ],
             }
         )
+        checkpoint()
 
         for tc in tool_calls:
             sig = f"{tc['name']}:{json.dumps(tc['arguments'], sort_keys=True)}"
@@ -315,3 +364,4 @@ def run_agent_loop(
                     "content": tr.model_dump_json(),
                 }
             )
+            checkpoint()
