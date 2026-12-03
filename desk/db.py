@@ -14,7 +14,8 @@ _CATALOG_CACHE: dict[tuple[str, int], tuple[list[dict[str, Any]], dict[str, dict
 @contextmanager
 def open_sqlite(db_path: Path, *, row_factory: bool = False, check_same_thread: bool = True) -> Iterator[sqlite3.Connection]:
     """Open a SQLite connection and guarantee it is closed on exit."""
-    conn = sqlite3.connect(db_path, check_same_thread=check_same_thread)
+    conn = sqlite3.connect(db_path, check_same_thread=check_same_thread, timeout=30)
+    conn.execute("PRAGMA busy_timeout=30000")
     if row_factory:
         conn.row_factory = sqlite3.Row
     try:

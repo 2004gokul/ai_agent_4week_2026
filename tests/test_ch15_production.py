@@ -117,11 +117,12 @@ class TestCh15Production(unittest.TestCase):
                     headers={"Authorization": "Bearer tenant-alpha-token"},
                     json={"customer": "Apex Industries", "preferences": {"carrier": "FedEx Industrial"}},
                 )
-                cli.post(
+                response = cli.post(
                     "/v1/chat/stream",
                     headers={"Authorization": "Bearer tenant-alpha-token"},
                     json={"query": "Hello from Alpha"},
                 )
+                self.assertIn(b'"done": true', response.data)
                 job_a = cli.post("/v1/jobs/audit", headers={"Authorization": "Bearer tenant-alpha-token"}).get_json()["job_id"]
 
                 # Tenant B cannot see Tenant A's memory, job, or spend

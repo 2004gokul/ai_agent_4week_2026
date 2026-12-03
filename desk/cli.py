@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 import click
 
@@ -15,6 +16,7 @@ from desk.config import DeskConfig
 from desk.evals.runner import build_default_eval_datasets, run_eval_suite
 from desk.extract import count_hallucinated_skus, process_email_batch, score_extraction_accuracy
 from desk.harness.event_log import DurableEventLog
+from desk.harness.runtime import AgentRuntime
 from desk.llm import DEFAULT_SYSTEM_PROMPT, LLMClient, LLMError
 from desk.mcp_server.client import MCPRegistryClient
 from desk.mcp_server.server import MeridianOpsMCPServer, create_streamable_http_server
@@ -184,11 +186,19 @@ def tools_ask(query: str) -> None:
 @click.option("--max-steps", default=10, type=int, help="Maximum ReAct steps.")
 @click.option("--max-cost-usd", default=0.50, type=float, help="USD budget cap.")
 @click.option("--mcp-config", default="mcp_servers.json", help="MCP server registry JSON.")
-def run_agent(goal: str, max_steps: int, max_cost_usd: float, mcp_config: str) -> None:
+@click.option("--session-id", default=None, help="Durable session ID (generated if omitted).")
+@click.option("--resume", "resume_id", default=None, help="Continue an interrupted agent session.")
+@click.option("--mode", type=click.Choice(["read-only", "ask-on-write", "auto"]), default="ask-on-write")
+def run_agent(goal: str, max_steps: int, max_cost_usd: float, mcp_config: str, session_id: str | None, resume_id: str | None, mode: str) -> None:
     """Autonomous ReAct agent loop backed by configured MCP servers."""
     cfg = DeskConfig.from_env()
     client = LLMClient(config=cfg)
     mcp_client = MCPRegistryClient(registry_path=Path(mcp_config))
+    sid = resume_id or session_id or uuid.uuid4().hex[:16]
+    if resume_id:
+        goal = DurableEventLog(sid, cfg.sessions_dir).reconstruct_state()["goal"]
+    runtime = AgentRuntime(mcp_client, cfg, sid, goal, mode=mode, resume=bool(resume_id))
+    click.echo(f"[session_id={sid}]")
 
     def _print_step(st) -> None:
         click.echo(f"[step {st.step}] {st.action} tool={st.tool_name} ok={st.ok} | {st.summary}")
@@ -201,6 +211,7 @@ def run_agent(goal: str, max_steps: int, max_cost_usd: float, mcp_config: str) -
             max_steps=max_steps,
             max_cost_usd=max_cost_usd,
             on_trace=_print_step,
+            runtime=runtime,
         )
     finally:
         mcp_client.close()
@@ -215,11 +226,12 @@ def run_agent(goal: str, max_steps: int, max_cost_usd: float, mcp_config: str) -
 @main.command("mcp-serve")
 @click.option("--transport", type=click.Choice(["stdio", "http"]), default="stdio")
 @click.option("--port", default=8765, type=int)
-def mcp_serve(transport: str, port: int) -> None:
+@click.option("--host", default="127.0.0.1")
+def mcp_serve(transport: str, port: int, host: str) -> None:
     """Run meridian-ops MCP server over stdio or Streamable HTTP (2026-07-28)."""
     srv = MeridianOpsMCPServer(config=DeskConfig.from_env())
     if transport == "http":
-        httpd = create_streamable_http_server(srv, port=port)
+        httpd = create_streamable_http_server(srv, host=host, port=port)
         click.echo(f"meridian-ops MCP HTTP listening on http://127.0.0.1:{port}/mcp")
         httpd.serve_forever()
     else:
@@ -228,12 +240,19 @@ def mcp_serve(transport: str, port: int) -> None:
 
 @main.command("resume")
 @click.argument("session_id")
-def resume_session_cmd(session_id: str) -> None:
+@click.option("--mcp-config", default="mcp_servers.json")
+@click.option("--mode", type=click.Choice(["read-only", "ask-on-write", "auto"]), default="ask-on-write")
+@click.pass_context
+def resume_session_cmd(ctx, session_id: str, mcp_config: str, mode: str) -> None:
     """Inspect and resume a durable session from sessions/<id>.jsonl."""
     cfg = DeskConfig.from_env()
     log = DurableEventLog(session_id, cfg.sessions_dir)
     state = log.reconstruct_state()
-    click.echo(json.dumps(state, indent=2))
+    if state["finished"]:
+        click.echo(state["final_answer"])
+        return
+    ctx.invoke(run_agent, goal=state["goal"], max_steps=100, max_cost_usd=0.50,
+               mcp_config=mcp_config, session_id=None, resume_id=session_id, mode=mode)
 
 
 @main.group()
@@ -325,6 +344,46 @@ def serve_api(host: str, port: int) -> None:
 
     app = create_app(config=DeskConfig.from_env())
     waitress_serve(app, host=host, port=port)
+
+
+@main.command("worker")
+@click.option("--once", is_flag=True, help="Process one pending job and exit.")
+def worker(once):
+    """Run a restart-safe background worker against the shared state backend."""
+    import time
+    from desk.api.workers import DurableJobQueue
+    cfg = DeskConfig.from_env()
+    queue = DurableJobQueue(cfg.data_dir.parent / "tmp" / "prod_state" / "jobs.sqlite", config=cfg)
+    while True:
+        completed = queue.process_next_pending()
+        if once:
+            click.echo(completed or "No pending job")
+            break
+        if not completed:
+            time.sleep(1)
+
+
+@main.command("a2a-serve")
+@click.option("--host", default="127.0.0.1")
+@click.option("--port", default=8770, type=int)
+def a2a_serve(host, port):
+    """Expose the pricing auditor as a separately deployable A2A service."""
+    import os
+    from flask import Flask, request, Response
+    from waitress import serve
+    from desk.agents.a2a import PricingAuditorA2AService
+    service = PricingAuditorA2AService(config=DeskConfig.from_env())
+    app = Flask("pricing-a2a")
+
+    @app.route("/a2a", methods=["POST"])
+    @app.route("/.well-known/agent-card.json", methods=["GET"])
+    def dispatch():
+        token = os.getenv("DESK_A2A_TOKEN")
+        if token and request.headers.get("Authorization") != f"Bearer {token}":
+            return Response(status=401)
+        status, headers, body = service.dispatch_http(request.method, request.path, request.get_data())
+        return Response(body, status=status, headers=headers)
+    serve(app, host=host, port=port)
 
 
 if __name__ == "__main__":

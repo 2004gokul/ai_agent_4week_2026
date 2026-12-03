@@ -5,6 +5,13 @@ services:
       POSTGRES_DB: meridian_desk
       POSTGRES_USER: desk
       POSTGRES_PASSWORD: desk_dev_password
+    volumes:
+      - postgres-state:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U desk -d meridian_desk"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
     ports:
       - "5432:5432"
 
@@ -17,7 +24,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: ["python", "-m", "desk.cli", "mcp-serve", "--transport", "http", "--port", "8765"]
+    command: ["python", "-m", "desk.cli", "mcp-serve", "--transport", "http", "--host", "0.0.0.0", "--port", "8765"]
+    env_file: ../.env
     deploy:
       replicas: 2
 
@@ -25,24 +33,42 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+    env_file: ../.env
     environment:
       MCP_SERVER_URL: http://meridian-mcp:8765/mcp
-      DATABASE_URL: postgresql://desk:desk_dev_password@postgres:5432/meridian_desk
+      DESK_STATE_DATABASE_URL: postgresql://desk:desk_dev_password@postgres:5432/meridian_desk
       REDIS_URL: redis://redis:6379/0
+    volumes:
+      - desk-state:/app/tmp/prod_state
     ports:
       - "8000:8000"
     depends_on:
-      - postgres
-      - redis
-      - meridian-mcp
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      meridian-mcp:
+        condition: service_started
 
   desk-worker:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: ["python", "-c", "from pathlib import Path; from desk.api.workers import DurableJobQueue; import time; q = DurableJobQueue(Path('tmp/prod_state/jobs.sqlite')); [q.process_next_pending() or time.sleep(1) for _ in iter(int, 1)]"]
+    command: ["python", "-m", "desk.cli", "worker"]
+    env_file: ../.env
+    environment:
+      DESK_STATE_DATABASE_URL: postgresql://desk:desk_dev_password@postgres:5432/meridian_desk
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - desk-state:/app/tmp/prod_state
     deploy:
       replicas: 2
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+volumes:
+  postgres-state:
+  desk-state:

@@ -20,12 +20,21 @@ dependencies = [
     "langgraph>=0.2.0",
     "langgraph-checkpoint>=2.0.0",
     "Flask>=3.0.0",
+    "waitress>=3.0.0",
     "PyYAML>=6.0.0",
     "PyJWT>=2.8.0",
+    "psycopg[binary]>=3.2.0",
+    "redis>=5.0.0",
+    "opentelemetry-sdk>=1.27.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.27.0",
 ]
 
 [project.scripts]
 desk = "desk.cli:main"
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+local-embeddings = ["sentence-transformers>=5.3.0", "transformers>=5.5.0"]
 
 [tool.setuptools.packages.find]
 where = ["."]
