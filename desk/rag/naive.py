@@ -75,6 +75,7 @@ class NaiveVectorStore:
         self.embedder = embedder or EmbeddingClient()
         self.index_path = index_dir / "naive.faiss"
         self.meta_path = index_dir / "naive_chunks.json"
+        self.embedding_meta_path = index_dir / "naive_embedding.json"
 
     def ingest_policies(self, policies_dir: Path, chunk_tokens: int = 500, overlap_tokens: int = 50) -> dict[str, int]:
         self.index_dir.mkdir(parents=True, exist_ok=True)
@@ -83,12 +84,12 @@ class NaiveVectorStore:
             for row in json.loads(self.meta_path.read_text(encoding="utf-8")):
                 existing[row["chunk_id"]] = row
 
-        all_chunks: dict[str, dict[str, Any]] = dict(existing)
+        all_chunks: dict[str, dict[str, Any]] = {}
         new_count = 0
         for p in sorted(policies_dir.glob("*.md")):
             chunks = fixed_size_chunk(p.read_text(encoding="utf-8"), p.name, chunk_tokens, overlap_tokens)
             for ch in chunks:
-                if ch.chunk_id not in all_chunks:
+                if ch.chunk_id not in existing:
                     new_count += 1
                 # Idempotent upsert: overwrite by deterministic chunk_id
                 all_chunks[ch.chunk_id] = {
@@ -109,6 +110,7 @@ class NaiveVectorStore:
 
         faiss.write_index(index, str(self.index_path))
         self.meta_path.write_text(json.dumps(ordered, indent=2), encoding="utf-8")
+        self.embedder.write_index_manifest(self.embedding_meta_path, dim)
         return {
             "total_vectors": index.ntotal,
             "chunks_stored": len(ordered),
@@ -122,7 +124,10 @@ class NaiveVectorStore:
         if not chunks:
             return []
         index = faiss.read_index(str(self.index_path))
-        q_vec = self.embedder.embed_texts([query])
+        self.embedder.validate_index(self.embedding_meta_path, index.d)
+        q_vec = self.embedder.embed_texts([query], input_type="query")
+        if q_vec.shape[1] != index.d:
+            raise ValueError("Embedding dimensions changed. Re-run desk ingest --mode naive.")
         scores, idxs = index.search(q_vec, min(top_k, len(chunks)))
         results: list[dict[str, Any]] = []
         for score, idx in zip(scores[0], idxs[0]):

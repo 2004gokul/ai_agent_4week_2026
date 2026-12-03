@@ -82,6 +82,41 @@ meridian-desk/
 
 ## Quick Setup & CLI Reference
 
+### Local Nomic embeddings (OpenAI chat remains separate)
+
+Install the local embedding extra; Ollama and an embedding API key are not required:
+
+```powershell
+python -m pip install -e ".[local-embeddings]"
+```
+
+Set these values in `.env`, keeping your existing OpenAI chat settings:
+
+```dotenv
+DESK_EMBED_PROVIDER=nomic
+DESK_EMBED_MODEL=nomic-ai/nomic-embed-text-v1.5
+DESK_EMBED_DEVICE=cpu
+DESK_MOCK_LLM=0
+```
+
+The model downloads from Hugging Face on first use and is reused in memory.
+Document and query embeddings automatically receive Nomic's `search_document:`
+and `search_query:` prefixes. Mock mode continues to use deterministic test
+vectors without downloading the model. To return to OpenAI embeddings, set
+`DESK_EMBED_PROVIDER=openai` and `DESK_EMBED_MODEL=text-embedding-3-small`.
+
+Rebuild both indexes whenever changing embedding providers or models:
+
+```powershell
+python -m desk.cli ingest --mode naive
+python -m desk.cli ingest --mode hybrid
+python -m desk.cli ask --rag hybrid "What is the opened-item return window?"
+python -m desk.cli rag-eval
+```
+
+Indexes record the embedding provider, model and dimensions. Incompatible
+indexes return a rebuild instruction instead of mixing vector spaces.
+
 ```powershell
 # 1. Install dependencies & configure environment
 pip install -r requirements.txt
