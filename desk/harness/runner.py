@@ -70,7 +70,8 @@ class HarnessRunner:
         self.hooks.run_post_tool(ctx)
         log.append("tool_result", {"step": step, "tool": tool_name, "result": str(res)[:300]})
         log.append("step_completed", {"step": step})
-        return {"ok": True, "result": res}
+        succeeded = res.get("ok", True) if isinstance(res, dict) else getattr(res, "ok", True)
+        return {"ok": succeeded, "result": res, "reason": getattr(res, "error", None)}
 
     def run_plan(
         self,
@@ -102,9 +103,12 @@ class HarnessRunner:
             )
             trace.append({"tool_name": tool_name, "ok": out.get("ok")})
             outputs.append(out)
+            if not out.get("ok"):
+                log.append("run_stopped", {"step": step_num, "reason": out.get("reason")})
+                return {"session_id": session_id, "outputs": outputs, "stop_ok": False, "resumed_from_step": start_idx}
             if crash_after_step is not None and step_num == crash_after_step:
                 raise RuntimeError(f"Simulated kill -9 crash after step {step_num}")
 
         stop_ok, stop_msg = self.hooks.run_on_stop(trace)
-        log.append("run_finished", {"answer": f"Completed {len(steps_plan)} steps", "stop_ok": stop_ok, "stop_msg": stop_msg})
+        log.append("run_finished" if stop_ok else "run_stopped", {"answer": f"Completed {len(steps_plan)} steps", "stop_ok": stop_ok, "stop_msg": stop_msg})
         return {"session_id": session_id, "resumed_from_step": start_idx, "outputs": outputs, "stop_ok": stop_ok}

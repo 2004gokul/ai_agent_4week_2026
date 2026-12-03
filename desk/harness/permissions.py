@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any, Literal
 
 PermissionDecision = Literal["allow", "ask", "deny"]
 PermissionMode = Literal["read-only", "ask-on-write", "auto"]
 
-WRITE_TOOLS = {"draft_email", "issue_refund", "process_refund", "delete_orders", "cleanup_orders", "update_order"}
+WRITE_TOOLS = {"draft_email", "issue_refund", "process_refund", "delete_orders", "cleanup_orders", "update_order", "cancel_order", "memory_write", "memory_update", "scratchpad_write", "execute_python"}
 DESTRUCTIVE_KEYWORDS = ("delete", "drop ", "truncate", "clean up", "cleanup", "wipe", "purge")
 
 
@@ -39,12 +40,22 @@ class PermissionsEngine:
             return PermissionResult("deny", "Destructive bulk cleanup request denied by permission gate.")
 
         # Argument-level rules (e.g., refund caps)
+        if self.mode == "read-only" and tool_name in WRITE_TOOLS:
+            return PermissionResult("deny", f"Tool '{tool_name}' blocked in read-only mode.")
         if tool_name in {"issue_refund", "process_refund"}:
-            amt = float(a.get("amount", 0.0))
+            try:
+                amt = float(a.get("amount", 0.0))
+            except (ValueError, TypeError):
+                return PermissionResult("deny", "Invalid refund amount.")
+            if not math.isfinite(amt) or amt <= 0:
+                return PermissionResult("deny", "Refund amount must be finite and positive.")
             if amt > 10_000.0:
                 return PermissionResult("deny", f"Refund ₹{amt:,.2f} exceeds ₹10,000 hard limit.")
             if amt > 5_000.0:
                 return PermissionResult("ask", f"Refund ₹{amt:,.2f} > ₹5,000 requires manager approval.")
+
+        if tool_name == "cancel_order":
+            return PermissionResult("ask", "Order cancellation requires confirmation.")
 
         if tool_name in WRITE_TOOLS:
             if self.mode == "read-only":

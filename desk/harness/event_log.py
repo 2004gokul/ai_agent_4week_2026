@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,8 @@ class DurableEventLog:
     """Append-only sessions/<id>.jsonl log for crash-safe step resumption."""
 
     def __init__(self, session_id: str, sessions_dir: Path) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+            raise ValueError("Invalid session ID.")
         self.session_id = session_id
         self.sessions_dir = sessions_dir
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
@@ -26,14 +30,21 @@ class DurableEventLog:
         }
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
 
     def read_events(self) -> list[dict[str, Any]]:
         if not self.path.exists():
             return []
         events: list[dict[str, Any]] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
             if line.strip():
-                events.append(json.loads(line))
+                try:
+                    events.append(json.loads(line))
+                except json.JSONDecodeError:
+                    if i != len(lines) - 1:
+                        raise
         return events
 
     def reconstruct_state(self) -> dict[str, Any]:

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from desk.security.pii import redact_pii_obj
 
 
 @dataclass
@@ -30,7 +31,7 @@ class HookManager:
             evt = {
                 "ts": datetime.now(timezone.utc).isoformat(),
                 "tool": ctx.tool_name,
-                "args": ctx.arguments,
+                "args": redact_pii_obj(ctx.arguments),
                 "ok": getattr(ctx.result, "ok", True),
             }
             self.audit_events.append(evt)
@@ -41,7 +42,7 @@ class HookManager:
 
         def _verify_before_finish(trace: list[dict[str, Any]]) -> tuple[bool, str]:
             tools_used = [t.get("tool_name") for t in trace]
-            if "draft_email" in tools_used and "check_stock" not in tools_used and "search_policies" not in tools_used:
+            if "draft_email" in tools_used and ("check_stock" not in tools_used or "search_policies" not in tools_used):
                 return False, "Verification check failed: draft_email called without prior stock/policy check."
             return True, "Verified."
 

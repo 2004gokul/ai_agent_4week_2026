@@ -36,6 +36,7 @@ def run_sandboxed_python(
     *,
     timeout_seconds: int = 10,
     prefer_docker: bool = True,
+    require_container: bool = False,
 ) -> SandboxResult:
     """Execute Python code isolated from host $HOME and internet (--network none)."""
     ws = workspace_dir.resolve()
@@ -49,6 +50,10 @@ def run_sandboxed_python(
             "--network",
             "none",
             "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--pids-limit=64",
+            "--user=65534:65534",
             "--memory",
             "256m",
             "--cpus",
@@ -70,6 +75,9 @@ def run_sandboxed_python(
             stderr=proc.stderr,
             mode="docker",
         )
+
+    if require_container:
+        return SandboxResult(False, 126, "", "Docker isolation unavailable; code execution refused.", "unavailable")
 
     # Strict local subprocess isolation fallback: scrubbed env, blocked sockets, locked workspace
     with tempfile.TemporaryDirectory() as sandbox_home:
