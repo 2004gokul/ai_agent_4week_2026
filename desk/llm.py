@@ -12,6 +12,7 @@ import tiktoken
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 
 from desk.config import DeskConfig
+from desk.evals.tracing import trace_operation
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are Desk, the customer-operations assistant for Meridian Supply Co., "
@@ -42,6 +43,7 @@ class UsageStats:
     estimated_cost_usd: float
     model: str
     attempts: int = 1
+    cached_input_tokens: int = 0
 
     def format_footer(self) -> str:
         return (
@@ -94,6 +96,9 @@ def count_messages_tokens(messages: list[dict[str, Any]], model: str = "gpt-4o-m
     total = 0
     for msg in messages:
         total += 4 + count_tokens(str(msg.get("content") or ""), model)
+        if msg.get("tool_calls"):
+            import json
+            total += count_tokens(json.dumps(msg["tool_calls"]), model)
     return total + 2
 
 
@@ -196,7 +201,9 @@ def create_raw_openai_client(config: DeskConfig, *, required: bool = True) -> Op
     norm_url = _normalize_base_url(config.base_url)
     if norm_url:
         kwargs["base_url"] = norm_url
-    return OpenAI(**kwargs)
+        if "azure.com" in norm_url.lower():
+            kwargs["default_headers"] = {"api-key": config.api_key}
+    return OpenAI(max_retries=0, **kwargs)
 
 
 def _use_responses_api(config: DeskConfig, client: Any, model: str) -> bool:
@@ -324,6 +331,7 @@ class LLMClient:
         self._simulator = _OfflineSimulator()
         self._client = client if client is not None else create_raw_openai_client(self.config, required=True)
 
+    @trace_operation("gen_ai.chat")
     def complete(
         self,
         messages: list[dict[str, Any]],
@@ -398,6 +406,8 @@ class LLMClient:
                     out_tok = getattr(usage, "completion_tokens", None) or count_tokens(text, target_model)
                     raw_obj = resp
 
+                details = getattr(usage, "input_tokens_details", None) or getattr(usage, "prompt_tokens_details", None)
+                cached_tokens = getattr(details, "cached_tokens", 0) or 0
                 cost = estimate_cost(
                     in_tok,
                     out_tok,
@@ -407,7 +417,7 @@ class LLMClient:
                 )
                 return CompletionResult(
                     text=text,
-                    usage=UsageStats(in_tok, out_tok, latency_ms, cost, target_model, attempts=attempt),
+                    usage=UsageStats(in_tok, out_tok, latency_ms, cost, target_model, attempts=attempt, cached_input_tokens=cached_tokens),
                     raw=raw_obj,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -422,6 +432,7 @@ class LLMClient:
             f"Provider call failed after {attempt} attempt(s): {type(last_exc).__name__}: {last_exc}"
         ) from last_exc
 
+    @trace_operation("gen_ai.stream")
     def stream_complete(
         self,
         messages: list[dict[str, Any]],
@@ -458,6 +469,7 @@ class LLMClient:
 
         last_exc: Exception | None = None
         use_responses = _use_responses_api(self.config, self._client, target_model)
+        emitted_any = False
         for attempt in range(1, self.max_attempts + 1):
             try:
                 parts: list[str] = []
@@ -481,7 +493,10 @@ class LLMClient:
                             if delta_txt:
                                 parts.append(delta_txt)
                                 if on_token is not None:
+                                    emitted_any = True
                                     on_token(delta_txt)
+                        elif etype in {"response.failed", "error"}:
+                            raise LLMError("Provider reported a failed streaming response.")
                         elif etype == "response.completed":
                             r_obj = getattr(event, "response", None)
                             u = getattr(r_obj, "usage", None) if r_obj is not None else None
@@ -509,6 +524,7 @@ class LLMClient:
                             if content:
                                 parts.append(content)
                                 if on_token is not None:
+                                    emitted_any = True
                                     on_token(content)
                 full_text = "".join(parts)
                 latency_ms = (time.perf_counter() - start) * 1000.0
@@ -527,7 +543,7 @@ class LLMClient:
                 )
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
-                if attempt < self.max_attempts and _is_retryable(exc):
+                if not emitted_any and attempt < self.max_attempts and _is_retryable(exc):
                     self.sleep_fn(self.base_delay * (2 ** (attempt - 1)))
                     continue
                 break
