@@ -2,57 +2,6 @@
 
 Customer-operations AI assistant for **Meridian Supply Co.**, structured cleanly across **Phase 0 + 15 progressive engineering challenges**—from a single raw-SDK CLI call (`ch01`) to a hardened, multi-tenant production service (`ch15`).
 
----
-
-## Repository Map
-
-```text
-agentic-ai-main/
-├── README.md                    # Unified project guide, setup, challenges, Break It notes & runbook
-├── AGENTS.md                    # Operational rules & safety guards (Ch10+)
-├── mcp_servers.json             # MCP server registry (`meridian-ops` + `filesystem`, Ch08+)
-├── pyproject.toml               # Package metadata & `desk` CLI entrypoint
-├── requirements.txt             # Python dependencies
-│
-├── seed/                        # Deterministic synthetic dataset generator
-│   ├── generate_seed.py         # Generates catalog.csv, orders.db, policies/, emails/
-│   └── anomaly_key.json         # Ground-truth key of the 10 planted pricing mismatches
-│
-├── data/                        # Generated operational & evaluation datasets
-│   ├── catalog.csv              # 200 industrial supply products (anchor: MS-VLV-0200)
-│   ├── orders.db                # SQLite: 500 orders (anchor: MS-10422 + 10 price mismatches)
-│   ├── policies/                # 12 Markdown policy docs (tables + 2024 vs 2026 returns)
-│   ├── emails/                  # 30 customer emails (multi-intent, plain-English items)
-│   └── evals/                   # Golden datasets, judge calibration, red-team attacks
-│
-├── desk/                        # Core Python application package
-│   ├── cli.py                   # Unified CLI (`ask`, `chat`, `extract`, `ingest`, `run`, `eval`, `serve`, ...)
-│   ├── config.py                # Env-driven `DeskConfig`
-│   ├── db.py                    # Shared SQLite connection helper & catalog cache
-│   ├── state.py                 # Dual SQLite / PostgreSQL state-plane adapter
-│   ├── llm.py                   # Raw OpenAI SDK & Responses API wrapper w/ backoff & streaming
-│   ├── schemas.py               # Pydantic models (`OrderRequest`, `ToolResult`, `SubagentReport`)
-│   ├── chat.py                  # Ch02: Streaming REPL, `/reset`, `/save`, `/load`, sliding window
-│   ├── extract.py               # Ch03: Structured JSON Schema extraction + repair loop + scorer
-│   ├── rag/                     # Ch04–05: Naive FAISS RAG -> Hybrid BM25+Dense RRF + Reranker + Nomic
-│   ├── tools/                   # Ch06–07: Business tools, safe AST math, outreach verifier, outbox
-│   ├── agent/                   # Ch07–08: Raw `while` ReAct loop (pure MCP client)
-│   ├── mcp_server/              # Ch08: `meridian-ops` & `filesystem` MCP servers (stdio + Streamable HTTP)
-│   ├── memory/                  # Ch09: Budget meter, offloading, compaction, `tool_search`, customer store
-│   ├── harness/                 # Ch10: Runtime, permissions, hooks, Docker sandbox, skills, JSONL resume
-│   ├── workflows/               # Ch11: LangGraph Refund StateGraph, checkpointer, HITL, idempotency
-│   ├── agents/                  # Ch12: Orchestrator, Pricing/Policy/Summariser/Verifier, Blackboard, A2A
-│   ├── evals/                   # Ch13: OTel GenAI spans, code/judge/trajectory graders, CI gate runner
-│   ├── security/                # Ch14: XML delimiters, classifiers, PII redaction, privilege & egress guards
-│   └── api/                     # Ch15: Stateless HTTP/SSE API, AI Gateway failover, multi-tenancy, job workers
-│
-├── skills/                      # Ch10: Modular `SKILL.md` folders + bundled scripts
-├── deploy/                      # Ch15: Dockerfile, docker-compose.yml, LiteLLM router config
-├── .github/workflows/           # Ch15: CI test & eval gate workflow (`ci.yml`)
-└── tests/                       # Progressive unit, integration, eval, security & regression tests
-```
-
----
 
 ## Quick Setup & CLI Reference
 
@@ -64,43 +13,11 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Configure `.env` (for example Azure Responses API `gpt-6.2-sol` or OpenAI, or set `DESK_MOCK_LLM=1` for offline runs).
-
-#### Local Nomic Embeddings (keep OpenAI/Azure chat separate)
-
-```powershell
-python -m pip install -e ".[local-embeddings]"
-```
-
-```dotenv
-DESK_EMBED_PROVIDER=nomic
-DESK_EMBED_MODEL=nomic-ai/nomic-embed-text-v1.5
-DESK_EMBED_DEVICE=cpu
-DESK_MOCK_LLM=0
-```
-
-Document and query embeddings automatically receive Nomic's `search_document:` and `search_query:` prefixes. Indexes record provider, model, and dimensions in `*_embedding.json` and refuse mismatched vector spaces until re-ingested:
-
-```powershell
-python -m desk.cli ingest --mode naive
-python -m desk.cli ingest --mode hybrid
-python -m desk.cli ask --rag hybrid "What is the opened-item return window?"
-python -m desk.cli rag-eval
-```
-
 ### 2. Tests & Seed Data
 
 ```powershell
-# Regenerate deterministic seed dataset (already populated in data/)
+# Regenerate deterministic seed dataset 
 python seed/generate_seed.py
-
-# Run unit tests in offline mock mode
-$env:DESK_MOCK_LLM = "1"
-python -m unittest discover -s tests -v
-
-# Run CI evaluation & red-team gate
-python -m desk.cli eval --redteam --trials 3 --min-pass-rate 0.90
-```
 
 ### 3. CLI Subcommands (`python -m desk.cli ...`)
 
@@ -235,20 +152,4 @@ python -m desk.cli eval --redteam --trials 3 --min-pass-rate 0.90
 ### Challenge 15: Production Capstone
 - **Done When:** Stateless Flask/Waitress HTTP/SSE API (`desk serve`), `AIGateway` (primary/fallback failover, tenant/user budgets, RPM limits, completion cache, tiered model routing), `TenantManager` (`read`/`write`/`approve`/`admin` Bearer scopes, isolated memory/vectors, user spend), `DurableJobQueue` with worker leases/heartbeats (`desk worker`), `OpsController` (canary rollout, 1-step rollback, SLO metrics), and Docker Compose stack (`postgres` + `redis` + `meridian-mcp` + `desk-api` + `desk-worker`).
 
----
 
-## Architecture & Production Operations Summary
-
-### Request & Trust Flow
-- **Core Data (`data/` & `seed/`):** `catalog.csv` (200 SKUs), `orders.db` (500 orders, 10 price anomalies in `seed/anomaly_key.json`), 12 `policies/*.md`, 30 `emails/*.txt`.
-- **OWASP Guardrails:** Untrusted content wrapped via `<untrusted_data>` delimiters (`wrap_untrusted`), inspected by `classify_input`/`classify_output`, PII-redacted before OTel/hook logging (`redact_pii_obj`), gated by `PermissionsEngine` (`>₹5k` HITL, `>₹10k` deny), `verify_refund_destination`, `enforce_egress_allowlist`, and `verify_mcp_pinned_hash`.
-- **Production Stack:** Client (`Bearer` tenant/admin token) -> `desk/api/app.py` (SSE `/v1/chat/stream`, `/v1/documents`, `/v1/memory`, `/v1/jobs/audit`, `/v1/refunds/*/webhook`, `/v1/ops/*`) -> `TenantManager` + `AIGateway` + `OpsController` + `DurableJobQueue` backed by SQLite locally or PostgreSQL (`DESK_STATE_DATABASE_URL`) + Redis (`REDIS_URL`).
-
-### Ops Rollout, Rollback & Incident Playbook
-- **Pre-release gate:** `python -m desk.cli eval --redteam --trials 3 --min-pass-rate 0.90`
-- **Canary rollout (10%):** `POST /v1/ops/prompts/rollout` with `Authorization: Bearer $OPS_ADMIN_TOKEN` and `{"version":"v2.0","prompt":"...","canary_percent":10}`
-- **1-step instant rollback:** `POST /v1/ops/prompts/rollback` with `Authorization: Bearer $OPS_ADMIN_TOKEN`
-- **Incident checks:**
-  - *Provider outage:* Check `GET /v1/ops/metrics` (`failovers > 0`, `slo.error_rate == 0.0`).
-  - *Cost / loop spike:* Check `GET /v1/tenants/<tenant_id>/spend`, HTTP `429` budget enforcement, and `sessions/<id>.jsonl`.
-  - *Prompt injection:* Inspect PII-redacted `traces/otel_spans.jsonl`, append payload to `data/evals/redteam_32.jsonl`, and re-run `desk eval --redteam`.
