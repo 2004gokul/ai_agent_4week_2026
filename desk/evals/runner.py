@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+import statistics
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -196,6 +198,8 @@ def run_eval_suite(
 ) -> dict[str, Any]:
     """Run all tasks across `trials` isolated DB sandboxes with OTel GenAI spans."""
     tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
+    if trials < 1 or not tasks:
+        raise ValueError("Evaluation requires tasks and at least one trial.")
     base_cfg = config or DeskConfig.from_env()
     client = LLMClient(config=base_cfg)
     tracer = GenAITracer(traces_dir=traces_dir)
@@ -204,6 +208,9 @@ def run_eval_suite(
     pass_pow_k = 0
     failed_traces: list[dict[str, Any]] = []
     by_category: dict[str, list[bool]] = {}
+    trial_rates = []
+    first_passes = 0
+    trajectory = []
 
     with tempfile.TemporaryDirectory() as sandbox_root:
         sb_path = Path(sandbox_root)
@@ -214,6 +221,8 @@ def run_eval_suite(
         for task in tasks:
             trial_outcomes: list[bool] = []
             for trial_idx in range(1, trials + 1):
+                trial_start = time.perf_counter()
+                first_span = len(tracer.spans)
                 trial_dir = sb_path / f"{task['id']}_t{trial_idx}"
                 trial_dir.mkdir(parents=True, exist_ok=True)
                 iso_db = trial_dir / "orders.db"
@@ -292,6 +301,12 @@ def run_eval_suite(
                                 actual["output_text"] = perm.reason
 
                     grade = grade_trial(task, actual, client=client)
+                    elapsed = (time.perf_counter() - trial_start) * 1000
+                    call_spans = tracer.spans[first_span:]
+                    trajectory.append({"task_id": task["id"], "trial": trial_idx, "latency_ms": elapsed,
+                                       "model_calls": sum(s.name.startswith("gen_ai.") and s.name != "gen_ai.execute_tool" for s in call_spans),
+                                       "tool_errors": sum(s.name == "gen_ai.execute_tool" and s.status == "ERROR" for s in call_spans),
+                                       "cost_usd": sum(s.attributes.get("desk.cost_usd", 0) for s in call_spans)})
                     root_span.attributes["desk.passed"] = grade.passed
                     if not grade.passed:
                         root_span.status = "ERROR"
@@ -307,6 +322,8 @@ def run_eval_suite(
                             }
                         )
                     trial_outcomes.append(grade.passed)
+            first_passes += int(trial_outcomes[0])
+            trial_rates.append(sum(trial_outcomes) / trials)
 
             if any(trial_outcomes):
                 pass_at_1 += 1
@@ -324,7 +341,12 @@ def run_eval_suite(
         "tasks_count": len(tasks),
         "trials_per_task": trials,
         "prompt_variant": prompt_variant,
-        "pass_at_1": round(pass_at_1 / n, 4),
+        "pass_at_1": round(first_passes / n, 4),
+        f"pass_at_{trials}": round(pass_at_1 / n, 4),
+        "trial_pass_rate": round(sum(trial_rates) / n, 4),
+        "task_pass_rate_variance": statistics.pvariance(trial_rates),
+        "trajectory": trajectory,
+        "judge_mode": "live_llm" if client._client is not None else "offline_lexical_simulation",
         f"pass_pow_{trials}": pass_rate,
         "ci_gate_passed": pass_rate >= min_pass_rate,
         "min_pass_rate": min_pass_rate,

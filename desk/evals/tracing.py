@@ -5,12 +5,42 @@ from __future__ import annotations
 import json
 import time
 import uuid
+import os
+import contextvars
+import functools
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
 from desk.security.pii import redact_pii_obj, redact_pii_text
+
+_ACTIVE = contextvars.ContextVar("desk_active_tracer", default=None)
+_SDK_TRACER = None
+
+
+def trace_operation(name):
+    """Instrument real calls while retaining the raw SDK and handwritten loop."""
+    def decorate(fn):
+        @functools.wraps(fn)
+        def wrapped(*args, **kwargs):
+            tracer = _ACTIVE.get()
+            if tracer is None:
+                tracer = GenAITracer()
+            with tracer.start_span(name) as span:
+                result = fn(*args, **kwargs)
+                usage = getattr(result, "usage", None)
+                if usage:
+                    span.attributes.update({"gen_ai.request.model": usage.model,
+                                            "gen_ai.usage.input_tokens": usage.input_tokens,
+                                            "gen_ai.usage.output_tokens": usage.output_tokens,
+                                            "desk.cost_usd": usage.estimated_cost_usd,
+                                            "desk.latency_ms": usage.latency_ms})
+                if getattr(result, "ok", True) is False:
+                    span.status = "ERROR"
+                return result
+        return wrapped
+    return decorate
 
 
 @dataclass
@@ -44,7 +74,16 @@ class GenAITracer:
     def __init__(self, traces_dir: Path | None = None) -> None:
         self.traces_dir = traces_dir
         self.spans: list[OTelSpan] = []
-        self._stack: list[OTelSpan] = []
+        self._stack = contextvars.ContextVar(f"desk_span_stack_{id(self)}", default=())
+        global _SDK_TRACER
+        if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") and _SDK_TRACER is None:
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.resources import Resource
+            from opentelemetry.sdk.trace.export import BatchSpanProcessor
+            from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+            provider = TracerProvider(resource=Resource.create({"service.name": "meridian-desk"}))
+            provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+            _SDK_TRACER = provider.get_tracer("desk")
 
     @contextmanager
     def start_span(
@@ -54,7 +93,8 @@ class GenAITracer:
         trace_id: str | None = None,
         attributes: dict[str, Any] | None = None,
     ) -> Iterator[OTelSpan]:
-        parent = self._stack[-1] if self._stack else None
+        stack = self._stack.get()
+        parent = stack[-1] if stack else None
         tid = trace_id or (parent.trace_id if parent else uuid.uuid4().hex)
         span = OTelSpan(
             trace_id=tid,
@@ -64,7 +104,10 @@ class GenAITracer:
             start_time_ns=time.time_ns(),
             attributes=redact_pii_obj(dict(attributes or {})),
         )
-        self._stack.append(span)
+        stack_token = self._stack.set((*stack, span))
+        tracer_token = _ACTIVE.set(self)
+        sdk_context = _SDK_TRACER.start_as_current_span(name) if _SDK_TRACER else None
+        sdk_span = sdk_context.__enter__() if sdk_context else None
         try:
             yield span
         except Exception as exc:
@@ -73,9 +116,19 @@ class GenAITracer:
             raise
         finally:
             span.attributes = redact_pii_obj(span.attributes)
+            span.error_message = redact_pii_text(span.error_message or "")
             span.end_time_ns = time.time_ns()
-            self._stack.pop()
+            self._stack.reset(stack_token)
+            _ACTIVE.reset(tracer_token)
             self.spans.append(span)
+            if sdk_span:
+                for key, value in span.attributes.items():
+                    if isinstance(value, (str, bool, int, float)):
+                        sdk_span.set_attribute(key, value)
+                if span.status == "ERROR":
+                    from opentelemetry.trace import Status, StatusCode
+                    sdk_span.set_status(Status(StatusCode.ERROR, span.error_message))
+                sdk_context.__exit__(None, None, None)
 
     def export_jsonl(self, filename: str = "otel_spans.jsonl") -> Path | None:
         if self.traces_dir is None:
